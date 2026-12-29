@@ -1,0 +1,39 @@
+# Secrets & local environment
+.env
+*.env
+!.env.example
+
+# Python virtualenvs & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# Videos, media, transcripts, subtitles, browser profiles & local DB (NEVER commit)
+clip_factory/storage/
+storage/
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.avi
+*.wav
+*.mp3
+*.m4a
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Downloaded B-roll / logos cache
+clip_factory/assets/broll/
+assets/broll/
+
+# Windows shortcuts & OS clutter
+*.lnk
+Thumbs.db
+desktop.ini
+.DS_Store

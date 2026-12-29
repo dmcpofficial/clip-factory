@@ -1,0 +1,745 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="flex flex-wrap items-center justify-between gap-4 mb-6">
+  <div>
+    <h1 class="text-2xl font-bold text-white">Content Rewards Campaigns</h1>
+    <p class="text-sm text-slate-400">
+      YouTube Shorts &amp; TikTok Pipeline &bull; Filter: RPM &ge; ${{ settings.min_rpm_usd }} &bull; Remaining &ge; ${{ settings.min_budget_remaining_usd }} ({{ settings.min_budget_remaining_pct }}%)
+    </p>
+  </div>
+  <div class="flex flex-wrap items-center gap-2.5">
+    <span class="px-3 py-1.5 rounded-full text-xs font-bold border flex items-center gap-1.5
+      {{ 'border-emerald-600 bg-emerald-950/70 text-emerald-300' if cr_session.logged_in else 'border-rose-600 bg-rose-950/70 text-rose-300' }}">
+      <span class="h-2 w-2 rounded-full {{ 'bg-emerald-400' if cr_session.logged_in else 'bg-rose-400' }}"></span>
+      CR Session: {{ 'Logged In' if cr_session.logged_in else 'Login Required' }}
+    </span>
+    <form action="/api/campaigns/hunter-login" method="post">
+      <button type="submit" class="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-semibold text-slate-100 whitespace-nowrap transition">
+        Open CR Login Browser
+      </button>
+    </form>
+    <form action="/api/campaigns/hunt" method="post">
+      <button type="submit" class="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-semibold text-slate-100 whitespace-nowrap transition">
+        Run Discover Hunter
+      </button>
+    </form>
+  </div>
+</div>
+
+<!-- 1-URL Smart Campaign Analyzer -->
+<div class="mb-6 rounded-2xl border border-indigo-500/40 bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/40 p-5 shadow-lg">
+  <div class="flex items-center justify-between gap-2 mb-2">
+    <h2 class="text-base font-bold text-white">1-URL Smart Campaign Analyzer</h2>
+    <span class="text-xs text-indigo-300 font-medium">Auto-Scrape &bull; Google Doc Fetch &bull; Gemini Dual Audit</span>
+  </div>
+  <p class="text-xs text-slate-400 mb-3">
+    Paste any Content Rewards campaign link. Clip Factory opens it with your saved CR session, extracts payout/budget/footage/rules, checks profitability, and verifies our video editor can execute every requirement before queueing.
+  </p>
+  <form id="analyze-form" action="/api/campaigns/analyze" method="post" class="flex flex-col sm:flex-row gap-2.5">
+    <input
+      name="campaign_url"
+      type="url"
+      required
+      placeholder="Paste Content Rewards Campaign URL (https://contentrewards.com/c/campaigns/...)"
+      class="flex-1 rounded-xl bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:outline-none px-4 py-3 text-sm text-white placeholder-slate-500"
+    />
+    <button
+      id="analyze-btn"
+      type="submit"
+      class="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-sm font-bold text-white shrink-0 transition"
+    >
+      Analyze Campaign
+    </button>
+  </form>
+</div>
+
+{% if analyzer_error %}
+<div class="mb-6 rounded-xl border {{ 'border-amber-600 bg-amber-950/60 text-amber-100' if login_required else 'border-rose-700 bg-rose-950/60 text-rose-200' }} p-4 text-sm flex flex-wrap items-center justify-between gap-4">
+  <div>
+    <div class="font-bold {{ 'text-amber-300' if login_required else 'text-rose-300' }}">
+      {{ 'Content Rewards Login Required' if login_required else 'Campaign Analysis Error' }}
+    </div>
+    <p class="text-xs mt-1">{{ analyzer_error }}</p>
+  </div>
+  <div class="flex items-center gap-2 shrink-0">
+    {% if login_required %}
+    <form action="/api/campaigns/hunter-login" method="post">
+      <button type="submit" class="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-xs font-bold text-white">
+        Open CR Login Browser
+      </button>
+    </form>
+    {% endif %}
+    <a href="/campaigns" class="text-xs underline opacity-80 hover:opacity-100">Dismiss</a>
+  </div>
+</div>
+{% endif %}
+
+<!-- Confirmation Gate ("Proceed?") Preview Card -->
+{% if pending_analysis %}
+{% set afd = pending_analysis.auto_filled_data %}
+{% set grade = pending_analysis.condition_grade %}
+{% set can_do = pending_analysis.editor_can_do %}
+{% set ready_to_proceed = pending_analysis.conditions_passed and (can_do in ['YES', 'PARTIAL']) %}
+
+<div class="mb-6 rounded-2xl border-2 {{ 'border-emerald-500/60' if ready_to_proceed and can_do == 'YES' else 'border-amber-500/60' if ready_to_proceed else 'border-rose-600/70' }} bg-slate-900 p-6 shadow-xl">
+  <div class="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-800">
+    <div>
+      <div class="text-xs uppercase tracking-wider text-indigo-400 font-bold mb-1">Dual Audit Preview &bull; Not Saved Yet</div>
+      <h2 class="text-xl font-extrabold text-white">{{ afd.name }}</h2>
+      <p class="text-xs text-slate-400 mt-1">
+        {% if afd.creator_name %}Creator: <strong class="text-slate-200">{{ afd.creator_name }}</strong> &bull; {% endif %}
+        <a href="{{ afd.platform_url }}" target="_blank" class="text-indigo-400 hover:underline">{{ afd.platform_url }}</a>
+      </p>
+    </div>
+
+    <div class="flex items-center gap-3">
+      <!-- Condition Grade Badge -->
+      <div class="text-center px-4 py-2 rounded-xl border
+        {{ 'border-emerald-600 bg-emerald-950/70 text-emerald-300' if grade == 'A'
+           else 'border-sky-600 bg-sky-950/70 text-sky-300' if grade == 'B'
+           else 'border-amber-600 bg-amber-950/70 text-amber-300' if grade == 'C'
+           else 'border-rose-600 bg-rose-950/70 text-rose-300' }}">
+        <div class="text-[10px] uppercase font-bold opacity-80">Condition Grade</div>
+        <div class="text-2xl font-black leading-tight">{{ grade }}</div>
+      </div>
+
+      <!-- Editor Capability Badge -->
+      <div class="text-center px-4 py-2 rounded-xl border
+        {{ 'border-emerald-600 bg-emerald-950/70 text-emerald-300' if can_do == 'YES'
+           else 'border-amber-600 bg-amber-950/70 text-amber-300' if can_do == 'PARTIAL'
+           else 'border-rose-600 bg-rose-950/70 text-rose-300' }}">
+        <div class="text-[10px] uppercase font-bold opacity-80">Editor Can Do</div>
+        <div class="text-2xl font-black leading-tight">{{ can_do }}</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Prominent Allowed Platforms Row (Preview Card) -->
+  {% set p_list = afd.allowed_platforms or afd.supported_platforms or [] %}
+  {% set has_yt = 'YouTube' in p_list %}
+  {% set yt_info = (afd.platform_payouts or {}).get('YouTube', {}) %}
+  {% set yt_rpm = afd.youtube_rpm_usd or yt_info.get('rpm_usd') or (afd.rpm_usd if has_yt else 0) %}
+  {% set yt_min = afd.youtube_min_payout_usd or yt_info.get('min_payout_usd') or 0 %}
+  <div class="my-4 rounded-xl bg-slate-950/90 border {{ 'border-emerald-700/60' if has_yt else 'border-rose-700/70' }} px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="text-xs font-bold uppercase tracking-wide text-slate-400 mr-1">Allowed Platforms:</span>
+      {% if has_yt %}
+        <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-950 border border-emerald-500 text-emerald-300">
+          &#10003; YouTube
+        </span>
+      {% else %}
+        <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-rose-950 border border-rose-500 text-rose-300">
+          &#10005; No YouTube
+        </span>
+      {% endif %}
+      {% for plat in p_list %}
+        {% if plat != 'YouTube' %}
+        <span class="px-2.5 py-1 rounded-full text-xs font-semibold border
+          {{ 'bg-cyan-950/70 border-cyan-700 text-cyan-300' if plat == 'TikTok'
+             else 'bg-fuchsia-950/70 border-fuchsia-700 text-fuchsia-300' if plat == 'Instagram'
+             else 'bg-blue-950/70 border-blue-700 text-blue-300' if plat == 'Facebook'
+             else 'bg-slate-800 border-slate-600 text-slate-200' }}">
+          {{ plat }}
+        </span>
+        {% endif %}
+      {% endfor %}
+    </div>
+    {% if has_yt %}
+    <div class="text-xs text-emerald-300 font-semibold">
+      YouTube RPM: <span class="text-white">${{ '%.2f'|format(yt_rpm or 0) }}/1k</span>
+      {% if yt_min and yt_min > 0 %}
+        &bull; Min Payout: <span class="text-white">${{ '%.2f'|format(yt_min) }}</span>
+      {% endif %}
+    </div>
+    {% else %}
+    <div class="text-xs text-rose-300 font-semibold">
+      Hard V1 Gate: YouTube Shorts required
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- Auto-filled Key Metrics -->
+  <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 my-4">
+    <div class="rounded-lg bg-slate-950 border border-slate-800 p-3">
+      <div class="text-[11px] text-slate-400">{{ 'YouTube RPM ($/1k)' if has_yt else 'Campaign RPM ($/1k)' }}</div>
+      <div class="text-lg font-bold {{ 'text-emerald-400' if has_yt else 'text-slate-300' }}">${{ '%.2f'|format((yt_rpm if has_yt else afd.rpm_usd) or 0) }}</div>
+    </div>
+    <div class="rounded-lg bg-slate-950 border border-slate-800 p-3">
+      <div class="text-[11px] text-slate-400">Remaining Budget</div>
+      <div class="text-lg font-bold text-white">${{ '%.0f'|format(afd.remaining_budget_usd or 0) }} <span class="text-xs text-slate-400">({{ '%.0f'|format(afd.remaining_budget_pct or 0) }}%)</span></div>
+    </div>
+    <div class="rounded-lg bg-slate-950 border border-slate-800 p-3">
+      <div class="text-[11px] text-slate-400">Total Budget</div>
+      <div class="text-lg font-bold text-slate-200">${{ '%.0f'|format(afd.total_budget_usd or 0) }}</div>
+    </div>
+    <div class="rounded-lg bg-slate-950 border border-slate-800 p-3">
+      <div class="text-[11px] text-slate-400">Min Views</div>
+      <div class="text-lg font-bold text-slate-200">{{ afd.min_views_for_payout or 'None' }}</div>
+    </div>
+    <div class="rounded-lg bg-slate-950 border border-slate-800 p-3">
+      <div class="text-[11px] text-slate-400">YouTube Min Payout</div>
+      <div class="text-lg font-bold text-slate-200">{{ ('$%.2f'|format(yt_min)) if (has_yt and yt_min and yt_min > 0) else '—' }}</div>
+    </div>
+  </div>
+
+  <!-- Grade Reasoning Box (Always visible for A / B / C / REJECT) -->
+  <div class="rounded-xl border p-4 my-4
+    {{ 'border-emerald-700/70 bg-emerald-950/35' if grade == 'A'
+       else 'border-sky-700/70 bg-sky-950/35' if grade == 'B'
+       else 'border-amber-700/70 bg-amber-950/35' if grade == 'C'
+       else 'border-rose-700/70 bg-rose-950/40' }}">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+      <div class="text-xs font-bold uppercase tracking-wide
+        {{ 'text-emerald-300' if grade == 'A'
+           else 'text-sky-300' if grade == 'B'
+           else 'text-amber-300' if grade == 'C'
+           else 'text-rose-300' }}">
+        Grade {{ grade }} Reasoning
+      </div>
+      <div class="text-[11px] text-slate-400">
+        <span class="text-emerald-300 font-semibold">A</span> High RPM &amp; clear assets &bull;
+        <span class="text-sky-300 font-semibold">B</span> Passes all thresholds &bull;
+        <span class="text-amber-300 font-semibold">C</span> Borderline &bull;
+        <span class="text-rose-300 font-semibold">REJECT</span> Fails gate
+      </div>
+    </div>
+    <p class="text-sm text-slate-100 leading-relaxed">
+      {% if pending_analysis.grade_reasoning %}
+        {{ pending_analysis.grade_reasoning }}
+      {% elif grade == 'A' %}
+        Strong RPM, healthy remaining budget, YouTube Shorts eligible, and clear rules/footage.
+      {% elif grade == 'B' %}
+        Passes all V1 profitability and YouTube thresholds cleanly, with minor factors (such as RPM near the $1.00 floor or limited exposed footage links) keeping it below Grade A.
+      {% elif grade == 'C' %}
+        Borderline campaign or missing key numeric details — review carefully before proceeding.
+      {% else %}
+        Failed one or more hard V1 requirements (YouTube eligibility, minimum RPM, or remaining budget).
+      {% endif %}
+    </p>
+  </div>
+
+  <!-- Dual Audit Breakdown -->
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-4 my-4">
+    <!-- Condition Notes -->
+    <div class="rounded-xl bg-slate-950/80 border border-slate-800 p-4">
+      <div class="text-xs font-bold uppercase text-slate-300 mb-2">
+        1. Condition Audit ({{ 'PASSED' if pending_analysis.conditions_passed else 'FAILED' }})
+      </div>
+      <ul class="space-y-1.5 text-xs text-slate-300">
+        {% for note in pending_analysis.condition_notes %}
+        <li class="flex items-start gap-2">
+          <span class="{{ 'text-emerald-400' if pending_analysis.conditions_passed else 'text-rose-400' }} font-bold">&bull;</span>
+          <span>{{ note }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% if afd.rules_doc_url %}
+      <div class="mt-3 pt-2 border-t border-slate-800 text-xs">
+        <span class="text-slate-400">Rules Link (Doc / Notion):</span>
+        <a href="{{ afd.rules_doc_url }}" target="_blank" class="text-indigo-400 hover:underline break-all">{{ afd.rules_doc_url }}</a>
+      </div>
+      {% endif %}
+    </div>
+
+    <!-- Editor Capability Check -->
+    <div class="rounded-xl bg-slate-950/80 border border-slate-800 p-4">
+      <div class="text-xs font-bold uppercase text-slate-300 mb-2">
+        2. Video Editor Capability Check
+      </div>
+      {% if pending_analysis.matched_requirements %}
+      <ul class="space-y-1.5 text-xs text-emerald-300 mb-3">
+        {% for item in pending_analysis.matched_requirements %}
+        <li class="flex items-start gap-2">
+          <span class="font-bold shrink-0">&#10003;</span>
+          <span>{{ item }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      {% if pending_analysis.unsupported_requirements %}
+      <ul class="space-y-1.5 text-xs text-rose-300">
+        {% for item in pending_analysis.unsupported_requirements %}
+        <li class="flex items-start gap-2">
+          <span class="font-bold shrink-0">&#9888;</span>
+          <span>{{ item }}</span>
+        </li>
+        {% endfor %}
+      </ul>
+      {% elif not pending_analysis.matched_requirements %}
+      <p class="text-xs text-slate-400">No special editing constraints detected.</p>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Detected Source Footage & Sample Clips -->
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-5 text-xs">
+    <div class="rounded-xl bg-slate-950/80 border border-slate-800 p-4">
+      <div class="font-bold text-slate-200 mb-1.5">
+        Detected Source Footage URLs ({{ afd.source_media_urls|length }})
+      </div>
+      {% if afd.source_media_urls %}
+      <ul class="space-y-1 text-indigo-300">
+        {% for u in afd.source_media_urls %}
+        <li class="truncate"><a href="{{ u }}" target="_blank" class="hover:underline">{{ u }}</a></li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="text-amber-300">No raw YouTube/Drive footage links were directly exposed on the page. You can paste footage URLs below before clicking Proceed.</p>
+      {% endif %}
+    </div>
+
+    <div class="rounded-xl bg-slate-950/80 border border-sky-800/50 p-4">
+      <div class="flex items-center justify-between gap-2 mb-1.5">
+        <span class="font-bold text-sky-300">Detected Sample / Reference Clips ({{ (afd.example_clip_urls or [])|length }})</span>
+        {% if afd.example_clip_urls %}
+        <span class="px-2 py-0.5 rounded bg-sky-950 border border-sky-700 text-[10px] font-semibold text-sky-300">Auto-Learns Style (2 OCR + 1 Vision)</span>
+        {% endif %}
+      </div>
+      {% if afd.example_clip_urls %}
+      <ul class="space-y-1 text-sky-300">
+        {% for u in afd.example_clip_urls %}
+        <li class="truncate"><a href="{{ u }}" target="_blank" class="hover:underline">{{ u }}</a></li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="text-slate-400">No example/sample clips detected. You can paste one anytime on the saved campaign card.</p>
+      {% endif %}
+      {% if afd.rules_doc_url %}
+      <div class="mt-2.5 pt-2 border-t border-slate-800 text-[11px]">
+        <span class="text-slate-400 font-semibold">Rules Resource:</span>
+        <a href="{{ afd.rules_doc_url }}" target="_blank" class="text-indigo-300 hover:underline break-all ml-1">{{ afd.rules_doc_url }}</a>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Confirmation Gate Footer -->
+  {% if ready_to_proceed %}
+    {% if can_do == 'PARTIAL' %}
+    <div class="mb-4 rounded-lg border border-amber-600/60 bg-amber-950/50 px-3.5 py-2.5 text-xs text-amber-200">
+      <strong>Partial Capability Warning:</strong> Core clipping is automated, but review the red warning(s) above before publishing.
+    </div>
+    {% endif %}
+
+    <form action="/api/campaigns/analyze/{{ analysis_id }}/proceed" method="post" class="space-y-3">
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Optional: Add extra YouTube / Google Drive footage URLs (1 per line)</label>
+        <textarea name="extra_source_urls" rows="2" placeholder="https://www.youtube.com/watch?v=... or https://drive.google.com/..."
+                  class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white"></textarea>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
+        <div class="text-sm font-bold text-white">Ready to proceed?</div>
+        <div class="flex items-center gap-2.5">
+          <button type="submit" form="cancel-analysis-form"
+                  class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-semibold text-slate-200">
+            Cancel
+          </button>
+          <button type="submit"
+                  class="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-sm font-bold text-white shadow">
+            Proceed &amp; Start Clipping
+          </button>
+        </div>
+      </div>
+    </form>
+    <form id="cancel-analysis-form" action="/api/campaigns/analyze/{{ analysis_id }}/cancel" method="post"></form>
+  {% elif has_yt %}
+    <div class="mb-4 rounded-xl border border-amber-600/70 bg-amber-950/50 p-4 text-xs text-amber-200">
+      <strong class="text-amber-300 text-sm block mb-0.5">Audit Warning (Failed Thresholds)</strong>
+      This campaign did not pass all profitability or capability checks (see Grade Reasoning above), but YouTube Shorts is allowed. You can still override and continue if you want.
+    </div>
+
+    <form action="/api/campaigns/analyze/{{ analysis_id }}/proceed" method="post" class="space-y-3"
+          data-confirm="This campaign failed one or more audit checks. Continue anyway and queue clipping?"
+          data-confirm-title="Override Audit Warning?"
+          data-confirm-btn="Continue Anyway"
+          data-confirm-tone="warn">
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Optional: Add extra YouTube / Google Drive footage URLs (1 per line)</label>
+        <textarea name="extra_source_urls" rows="2" placeholder="https://www.youtube.com/watch?v=... or https://drive.google.com/..."
+                  class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white"></textarea>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
+        <div class="text-sm font-bold text-amber-200">Override warning and continue?</div>
+        <div class="flex items-center gap-2.5">
+          <button type="submit" form="cancel-analysis-form"
+                  class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-semibold text-slate-200">
+            Cancel
+          </button>
+          <button type="submit"
+                  class="px-6 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-sm font-bold text-white shadow">
+            Continue Anyway &amp; Start Clipping
+          </button>
+        </div>
+      </div>
+    </form>
+    <form id="cancel-analysis-form" action="/api/campaigns/analyze/{{ analysis_id }}/cancel" method="post"></form>
+  {% else %}
+    <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-700 bg-rose-950/60 p-4">
+      <div class="text-xs text-rose-200">
+        <strong class="text-rose-300 text-sm block">Blocked by V1 YouTube Gate</strong>
+        YouTube Shorts is not allowed on this campaign. Clip Factory V1 only supports YouTube Shorts, so nothing was saved to the database.
+      </div>
+      <form action="/api/campaigns/analyze/{{ analysis_id }}/cancel" method="post">
+        <button type="submit" class="px-5 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-600 text-sm font-bold text-white">
+          Cancel
+        </button>
+      </form>
+    </div>
+  {% endif %}
+</div>
+{% endif %}
+
+<!-- Collapsed Optional Fallback Manual Form -->
+<details class="mb-6 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
+  <summary class="cursor-pointer font-medium text-slate-400 hover:text-slate-200 text-xs select-none">
+    + Optional Fallback: Add Campaign &amp; Source Footage Manually
+  </summary>
+  <form action="/api/campaigns/create" method="post" class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+    <div>
+      <label class="block text-xs text-slate-400 mb-1">Campaign Name *</label>
+      <input name="name" required placeholder="e.g. Founder Podcast S4 Clipping"
+             class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white" />
+    </div>
+    <div>
+      <label class="block text-xs text-slate-400 mb-1">Creator / Brand</label>
+      <input name="creator_name" placeholder="e.g. Alex Podcast"
+             class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white" />
+    </div>
+    <div>
+      <label class="block text-xs text-slate-400 mb-1">Content Rewards Campaign URL</label>
+      <input name="platform_url" placeholder="https://contentrewards.com/c/campaigns/..."
+             class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white" />
+    </div>
+    <div>
+      <label class="block text-xs text-slate-400 mb-1">Google Doc Rules URL (optional)</label>
+      <input name="rules_doc_url" placeholder="https://docs.google.com/document/d/..."
+             class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white" />
+    </div>
+    <div class="grid grid-cols-3 gap-2">
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">RPM ($/1k)</label>
+        <input name="rpm_usd" type="number" step="0.1" value="1.5"
+               class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white" />
+      </div>
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Total Budget ($)</label>
+        <input name="total_budget_usd" type="number" step="10" value="3000"
+               class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white" />
+      </div>
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Remaining ($)</label>
+        <input name="remaining_budget_usd" type="number" step="10" value="2400"
+               class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white" />
+      </div>
+    </div>
+    <div>
+      <label class="block text-xs text-slate-400 mb-1">Source Video URLs (YouTube or Google Drive, 1 per line)</label>
+      <textarea name="source_urls" rows="2" placeholder="https://www.youtube.com/watch?v=..."
+                class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"></textarea>
+    </div>
+    <div class="md:col-span-2 flex justify-end">
+      <button type="submit" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold text-white">
+        Create Campaign &amp; Queue Sources
+      </button>
+    </div>
+  </form>
+</details>
+
+<!-- Saved Campaigns List -->
+<div class="space-y-4">
+  {% for c in campaigns %}
+  {% set bud_pct = [([c.remaining_budget_pct|default(0)|float, 0]|max), 100]|min %}
+  <div class="cf-card rounded-2xl border border-slate-800 bg-slate-900/80 p-5 shadow-lg">
+    <div class="flex flex-wrap items-start justify-between gap-4">
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center gap-2">
+          <h2 class="text-lg font-bold text-white">{{ c.name }}</h2>
+          <span class="px-2 py-0.5 rounded text-xs font-semibold uppercase
+            {{ 'bg-emerald-950 text-emerald-300 border border-emerald-700' if c.status == 'approved'
+               else 'bg-rose-950 text-rose-300 border border-rose-700' if c.status in ('exhausted', 'rejected')
+               else 'bg-slate-800 text-slate-300 border border-slate-700' }}">
+            {{ c.status }}
+          </span>
+        </div>
+        <p class="text-xs text-slate-400 mt-1">
+          RPM: <strong class="text-emerald-400">${{ '%.2f'|format(c.rpm_usd) }}/1k</strong> &bull;
+          Remaining: <strong class="text-white">${{ '%.0f'|format(c.remaining_budget_usd) }}</strong> ({{ '%.1f'|format(bud_pct) }}%)
+          {% if c.platform_url %}
+            &bull; <a href="{{ c.platform_url }}" target="_blank" class="text-indigo-400 hover:underline">Open Campaign &#8599;</a>
+          {% endif %}
+        </p>
+        <div class="mt-2 max-w-xs">
+          <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+            <div class="h-full rounded-full {{ 'bg-emerald-400' if bud_pct >= 35 else 'bg-amber-400' if bud_pct >= 15 else 'bg-rose-500' }}"
+                 style="width: {{ bud_pct }}%"></div>
+          </div>
+        </div>
+        <!-- Allowed Platforms Pills (Saved Campaign Card) -->
+        {% set c_plats = c.allowed_platforms or [] %}
+        {% set c_has_yt = 'YouTube' in c_plats %}
+        {% set c_yt_pay = (c.platform_payouts or {}).get('YouTube', {}) %}
+        <div class="flex flex-wrap items-center gap-1.5 mt-2">
+          <span class="text-[11px] text-slate-500 font-semibold uppercase mr-0.5">Allowed Platforms:</span>
+          {% if c_has_yt %}
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-950 border border-emerald-600 text-emerald-300">
+              &#10003; YouTube
+            </span>
+          {% else %}
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-950 border border-rose-600 text-rose-300">
+              &#10005; No YouTube
+            </span>
+          {% endif %}
+          {% for plat in c_plats %}
+            {% if plat != 'YouTube' %}
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold border
+              {{ 'bg-cyan-950/70 border-cyan-700 text-cyan-300' if plat == 'TikTok'
+                 else 'bg-fuchsia-950/70 border-fuchsia-700 text-fuchsia-300' if plat == 'Instagram'
+                 else 'bg-blue-950/70 border-blue-700 text-blue-300' if plat == 'Facebook'
+                 else 'bg-slate-800 border-slate-600 text-slate-200' }}">
+              {{ plat }}
+            </span>
+            {% endif %}
+          {% endfor %}
+          {% if c_has_yt and c_yt_pay %}
+            <span class="text-[11px] text-emerald-300 ml-1">
+              (YT RPM: ${{ '%.2f'|format(c_yt_pay.get('rpm_usd') or c.rpm_usd) }}/1k{% if c_yt_pay.get('min_payout_usd') %} &bull; Min Payout: ${{ '%.2f'|format(c_yt_pay.get('min_payout_usd')) }}{% endif %})
+            </span>
+          {% endif %}
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2.5">
+        {% if c.rules_doc_url %}
+        <form action="/api/campaigns/{{ c.id }}/parse-rules" method="post">
+          <button type="submit" class="px-4 py-2 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/40 border border-indigo-500/40 text-sm font-semibold text-indigo-200 whitespace-nowrap transition">
+            Re-Parse Google Doc (Gemini)
+          </button>
+        </form>
+        {% endif %}
+        <form action="/api/campaigns/{{ c.id }}/status" method="post" class="inline">
+          <input type="hidden" name="status" value="{{ 'paused' if c.status == 'approved' else 'approved' }}" />
+          <button type="submit" class="px-4 py-2 rounded-lg {{ 'bg-amber-600/20 hover:bg-amber-600/40 border border-amber-500/40 text-amber-200' if c.status == 'approved' else 'bg-emerald-600 hover:bg-emerald-500 text-white' }} text-sm font-semibold whitespace-nowrap transition">
+            {{ 'Pause' if c.status == 'approved' else 'Resume' }}
+          </button>
+        </form>
+        <form action="/api/campaigns/{{ c.id }}/delete" method="post" class="inline"
+              data-confirm="Delete campaign &quot;{{ c.name|e }}&quot; and stop/remove all its queued videos and clips? This cannot be undone."
+              data-confirm-title="Delete Campaign?"
+              data-confirm-btn="Delete Campaign">
+          <button type="submit" class="px-3.5 py-2 rounded-lg bg-rose-950/60 hover:bg-rose-900 border border-rose-800 text-sm font-semibold text-rose-200 whitespace-nowrap transition">
+            Delete
+          </button>
+        </form>
+      </div>
+    </div>
+
+    {% if c.rules %}
+    <div class="mt-3 rounded-lg bg-slate-950/80 border border-slate-800 p-3 text-xs text-slate-300 space-y-1">
+      <div class="font-semibold text-indigo-300">Parsed Rules:</div>
+      <div>{{ c.rules.get('campaign_summary', 'Rules loaded') }}</div>
+      <div class="flex flex-wrap gap-3 text-slate-400 pt-1">
+        <span>Length: {{ c.rules.get('min_clip_seconds', 15) }}–{{ c.rules.get('max_clip_seconds', 58) }}s</span>
+        <span>Submit Window: {{ (c.rules.get('submission_window_minutes') or settings.cr_submit_deadline_minutes) }}m</span>
+        {% if c.rules.get('required_hashtags') %}
+        <span>Hashtags: <code class="text-emerald-300">{{ c.rules.get('required_hashtags')|join(' ') }}</code></span>
+        {% endif %}
+      </div>
+      {% set ss = c.rules.get('sample_style') %}
+      {% if ss %}
+      <div class="mt-2 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0 flex-1">
+          <span class="text-sky-300 font-semibold">Sample Style Blueprint (2 OCR + 1 Vision):</span>
+          <span class="text-slate-200 ml-1">{{ ss.get('style_summary') or ss.get('pacing_notes') }}</span>
+          <div class="text-[11px] text-slate-400 mt-0.5">
+            Layout: <code class="text-slate-200">{{ ss.get('layout_style') }}</code> &bull;
+            Captions: <code class="text-slate-200">{{ ss.get('caption_style') }} ({{ ss.get('caption_position') }}, {{ ss.get('caption_color_hex') }})</code> &bull;
+            Zoom: <code class="text-slate-200">{{ ss.get('zoom_intensity') }}</code>
+          </div>
+        </div>
+        {% if ss.get('screenshot_files') %}
+        <div class="flex items-center gap-1.5 shrink-0">
+          {% for fname in ss.get('screenshot_files')[:3] %}
+          <img src="/media/sample/{{ c.id }}/{{ fname }}" alt="Sample frame"
+               class="h-14 w-9 object-cover rounded border border-slate-700" />
+          {% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    <!-- Optional: Analyze Sample Video (3 SS -> 2 OCR + 1 Gemini Vision) -->
+    <form action="/api/campaigns/{{ c.id }}/analyze-sample" method="post" class="mt-3 flex gap-2">
+      <input name="sample_url" required placeholder="Paste sample/example clip URL (YouTube/Drive/Dropbox) to learn editing style (3 SS: 2 OCR + 1 Gemini)..."
+             class="flex-1 rounded-lg bg-slate-950 border border-slate-800 focus:border-sky-500 focus:outline-none px-3 py-2 text-xs text-white placeholder-slate-500" />
+      <button type="submit" class="px-3.5 py-2 rounded-lg bg-sky-600/25 hover:bg-sky-600/45 border border-sky-500/50 text-xs font-semibold text-sky-200 whitespace-nowrap transition">
+        Learn Sample Style
+      </button>
+    </form>
+
+    <!-- Add Source Video + Source List -->
+    <div class="mt-4 pt-3 border-t border-slate-800">
+      <form action="/api/campaigns/{{ c.id }}/add-source" method="post" class="flex gap-2.5 mb-3">
+        <input name="source_url" required placeholder="Add YouTube or Google Drive source video URL..."
+               class="flex-1 rounded-lg bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:outline-none px-3.5 py-2.5 text-sm text-white" />
+        <button type="submit" class="px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-semibold text-white whitespace-nowrap transition">
+          + Queue Video
+        </button>
+      </form>
+      {% if c.source_videos %}
+      <div class="space-y-2">
+        {% for sv in c.source_videos %}
+        {% set is_active_sv = (render_status.active_source_id == sv.id) and (not render_status.paused) %}
+        <div class="text-xs bg-slate-950/60 px-3.5 py-2.5 rounded-lg border border-slate-800/80" data-source-id="{{ sv.id }}">
+          <div class="flex flex-wrap items-center justify-between gap-2.5">
+            <div class="min-w-0 flex-1">
+              <div class="truncate text-sm text-slate-200 font-medium">#{{ sv.id }} {{ sv.title or sv.source_url }}</div>
+              {% if sv.status == 'failed' and sv.error_message %}
+              <div class="text-[11px] text-rose-400 truncate mt-0.5" title="{{ sv.error_message }}">{{ sv.error_message[:140] }}</div>
+              {% endif %}
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <span id="src-badge-{{ sv.id }}" class="uppercase font-semibold px-2.5 py-1 rounded-md text-xs shrink-0
+                {{ 'bg-rose-950 border border-rose-700 text-rose-300' if sv.status == 'failed'
+                   else 'bg-emerald-950 border border-emerald-700 text-emerald-300' if sv.status == 'planned'
+                   else 'bg-indigo-950 border border-indigo-700 text-indigo-300' if is_active_sv
+                   else 'bg-slate-800 text-slate-300' }}">
+                {{ sv.status }}{% if is_active_sv %} {{ '%.0f'|format(render_status.progress_pct or 0) }}%{% endif %}
+              </span>
+              {% if sv.local_path %}
+              <span class="cf-video-size px-2 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-[11px] font-mono text-slate-300 whitespace-nowrap {{ '' if (sv.file_size_mb is defined and sv.file_size_mb) else 'hidden' }}"
+                    data-size-url="/media/source/{{ sv.id }}">{% if sv.file_size_mb is defined and sv.file_size_mb %}{{ '%.1f'|format(sv.file_size_mb) }} MB{% endif %}</span>
+              <button type="button"
+                      class="raw-play-btn px-3 py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/45 border border-emerald-500/50 text-xs font-semibold text-emerald-200 whitespace-nowrap transition"
+                      data-play-id="{{ sv.id }}"
+                      data-play-title="{{ sv.title or sv.source_url }}">
+                &#9654; Play
+              </button>
+              {% endif %}
+              {% if sv.status in ('failed', 'planned') %}
+              <form action="/api/sources/{{ sv.id }}/retry" method="post" class="inline">
+                <button type="submit" title="Retry using previously downloaded video & transcript if available"
+                        class="px-3 py-1.5 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/45 border border-indigo-500/50 text-xs font-semibold text-indigo-200 whitespace-nowrap transition">
+                  {{ 'Retry' if sv.status == 'failed' else 'Re-Run' }}
+                </button>
+              </form>
+              {% endif %}
+              <form action="/api/sources/{{ sv.id }}/delete" method="post" class="inline"
+                    data-confirm="Delete source video #{{ sv.id }} (immediately stops any active download/transcription/render) and remove its linked clips?"
+                    data-confirm-title="Delete Source Video?"
+                    data-confirm-btn="Delete Video">
+                <button type="submit"
+                        class="px-3 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900 border border-rose-800 text-xs font-semibold text-rose-200 whitespace-nowrap transition">
+                  Delete
+                </button>
+              </form>
+            </div>
+          </div>
+          <div id="src-prog-wrap-{{ sv.id }}" class="mt-2 {{ '' if is_active_sv else 'hidden' }}">
+            <div class="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+              <span id="src-prog-detail-{{ sv.id }}">{{ render_status.progress_detail if is_active_sv else '' }}</span>
+              <span id="src-prog-pct-{{ sv.id }}" class="font-mono text-indigo-300 font-semibold">{{ '%.1f'|format(render_status.progress_pct or 0) }}%</span>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+              <div id="src-prog-bar-{{ sv.id }}" class="h-full rounded-full bg-gradient-to-r from-indigo-500 via-sky-400 to-emerald-400 transition-all duration-500"
+                   style="width: {{ render_status.progress_pct if is_active_sv else 0 }}%"></div>
+            </div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+  </div>
+  {% else %}
+  <div class="rounded-xl border border-dashed border-slate-700 p-10 text-center text-slate-400">
+    No saved campaigns yet. Paste a Content Rewards URL into the <strong>1-URL Smart Campaign Analyzer</strong> above to audit and queue it.
+  </div>
+  {% endfor %}
+</div>
+
+<!-- Raw Video Player Modal -->
+<div id="raw-player-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+  <div class="w-full max-w-4xl rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl overflow-hidden">
+    <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-800">
+      <div id="raw-player-title" class="text-sm font-bold text-white truncate">Raw Video</div>
+      <button type="button" onclick="closeRawPlayer()"
+              class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition">
+        Close (Esc)
+      </button>
+    </div>
+    <div class="bg-black flex items-center justify-center">
+      <video id="raw-player-video" controls playsinline class="w-full max-h-[75vh] bg-black"></video>
+    </div>
+  </div>
+</div>
+
+<script>
+  function openRawPlayer(sourceId, title) {
+    const modal = document.getElementById('raw-player-modal');
+    const titleEl = document.getElementById('raw-player-title');
+    const videoEl = document.getElementById('raw-player-video');
+    if (!modal || !videoEl) return;
+    if (titleEl) titleEl.textContent = `#${sourceId} — ${title}`;
+    videoEl.src = `/media/source/${sourceId}`;
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+    videoEl.play().catch(() => {});
+  }
+  function closeRawPlayer() {
+    const modal = document.getElementById('raw-player-modal');
+    const videoEl = document.getElementById('raw-player-video');
+    if (videoEl) {
+      videoEl.pause();
+      videoEl.removeAttribute('src');
+      videoEl.load();
+    }
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeRawPlayer();
+  });
+  document.getElementById('raw-player-modal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'raw-player-modal') closeRawPlayer();
+  });
+
+  document.querySelectorAll('.raw-play-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openRawPlayer(btn.getAttribute('data-play-id'), btn.getAttribute('data-play-title') || 'Raw Video');
+    });
+  });
+
+  const form = document.getElementById('analyze-form');
+  const btn = document.getElementById('analyze-btn');
+  if (form && btn) {
+    form.addEventListener('submit', () => {
+      btn.disabled = true;
+      btn.textContent = 'Analyzing (Scraping + Gemini)...';
+    });
+  }
+
+  window.addEventListener('clipfactory:progress', (ev) => {
+    const { rw, active, pct, detail, stage } = ev.detail;
+    const activeSrcId = rw.active_source_id;
+    document.querySelectorAll('[data-source-id]').forEach((row) => {
+      const sid = Number(row.getAttribute('data-source-id'));
+      const wrap = document.getElementById(`src-prog-wrap-${sid}`);
+      const bar = document.getElementById(`src-prog-bar-${sid}`);
+      const pctEl = document.getElementById(`src-prog-pct-${sid}`);
+      const detEl = document.getElementById(`src-prog-detail-${sid}`);
+      const badgeEl = document.getElementById(`src-badge-${sid}`);
+      const isThis = active && activeSrcId === sid;
+      if (wrap) wrap.classList.toggle('hidden', !isThis);
+      if (isThis) {
+        if (bar) bar.style.width = `${Math.max(2, Math.min(100, pct))}%`;
+        if (pctEl) pctEl.textContent = `${pct.toFixed(1)}%`;
+        if (detEl) detEl.textContent = detail || stage;
+        if (badgeEl) badgeEl.textContent = `${stage.toUpperCase()} ${Math.round(pct)}%`;
+      }
+    });
+  });
+</script>
+{% endblock %}

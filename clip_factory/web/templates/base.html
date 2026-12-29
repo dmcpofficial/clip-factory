@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Clip Factory — Content Rewards Pipeline</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Lightweight GPU-only micro-interactions & smooth visual polish */
+    html { scroll-behavior: smooth; }
+    .tabular-nums, .font-mono { font-variant-numeric: tabular-nums; }
+    button, a[role="button"] {
+      cursor: pointer;
+      transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.18s ease, opacity 0.15s ease;
+    }
+    button:hover:not(:disabled) { transform: translateY(-1px); }
+    button:active:not(:disabled) { transform: translateY(0) scale(0.975); }
+    button:disabled { opacity: 0.65; cursor: not-allowed; transform: none; }
+    button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+      outline: 2px solid rgb(99 102 241 / 0.85);
+      outline-offset: 1px;
+    }
+    /* Subtle sheen highlight on primary action buttons */
+    button[class*="bg-indigo-600"], button[class*="bg-emerald-600"], button[class*="bg-amber-600"] {
+      position: relative;
+      overflow: hidden;
+      box-shadow: 0 2px 10px -2px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    }
+    button[class*="bg-indigo-600"]:hover:not(:disabled) {
+      box-shadow: 0 6px 18px -4px rgba(99, 102, 241, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    }
+    button[class*="bg-emerald-600"]:hover:not(:disabled) {
+      box-shadow: 0 6px 18px -4px rgba(16, 185, 129, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    }
+    /* Lightweight card elevation */
+    .cf-card {
+      transition: border-color 0.18s ease, box-shadow 0.2s ease, transform 0.18s ease;
+    }
+    .cf-card:hover {
+      border-color: rgba(99, 102, 241, 0.45);
+      box-shadow: 0 10px 28px -12px rgba(15, 23, 42, 0.9), 0 0 0 1px rgba(99, 102, 241, 0.15);
+    }
+    /* Lightweight page entrance */
+    @keyframes cf-enter {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .cf-main-enter { animation: cf-enter 0.18s ease-out both; }
+    /* Ultra-light status dot pulse (replaces heavy animate-ping) */
+    @keyframes cf-dot-pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+    .cf-dot-live { animation: cf-dot-pulse 1.6s ease-in-out infinite; }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+    @keyframes cf-spin { to { transform: rotate(360deg); } }
+    .cf-spinner {
+      display: inline-block; width: 13px; height: 13px;
+      border: 2px solid rgba(255,255,255,0.35); border-top-color: #fff;
+      border-radius: 50%; animation: cf-spin 0.65s linear infinite;
+      vertical-align: -2px; margin-right: 6px;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 bg-[radial-gradient(ellipse_at_top,_rgba(79,70,229,0.12),_transparent_55%)] text-slate-100 min-h-screen font-sans antialiased">
+  <header class="border-b border-slate-800/90 bg-slate-900/95 sticky top-0 z-30 shadow-lg shadow-black/25">
+    <div class="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-5 shrink-0">
+        <a href="/campaigns" class="flex items-center gap-2.5 font-bold text-lg tracking-tight text-white whitespace-nowrap shrink-0 group">
+          <span class="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-sm font-black shadow-lg shadow-indigo-600/30 group-hover:scale-105 transition">CF</span>
+          <span>Clip Factory <span class="text-xs font-semibold text-indigo-400">V1</span></span>
+        </a>
+        <nav class="flex items-center gap-1.5 shrink-0">
+          {% set nav_items = [
+            ('campaigns', '/campaigns', 'Campaigns'),
+            ('review', '/review', 'Review Queue'),
+            ('saved', '/review?view=saved', 'Saved Videos'),
+            ('channels', '/channels', 'Channels'),
+            ('queue', '/queue', 'Workers & Logs')
+          ] %}
+          {% for key, href, label in nav_items %}
+            <a href="{{ href }}"
+               class="px-3.5 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition {{ 'bg-indigo-600 text-white shadow-sm' if active_tab == key else 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">
+              {{ label }}
+            </a>
+          {% endfor %}
+        </nav>
+      </div>
+      <div class="hidden lg:flex items-center gap-2.5 text-xs min-w-0">
+        <span class="px-3 py-1.5 rounded-full border whitespace-nowrap shrink-0 font-semibold {{ 'border-emerald-700 bg-emerald-950/60 text-emerald-300' if gemini_configured else 'border-amber-700 bg-amber-950/60 text-amber-300' }}">
+          Gemini: {{ 'Connected' if gemini_configured else 'Key Missing (.env)' }}
+        </span>
+        {% set nav_pct = render_status.progress_pct|default(0)|float %}
+        <a href="/queue" id="nav-render-pill" title="Click to view Render Worker queue & progress"
+           class="px-3.5 py-1.5 rounded-full border border-slate-700/80 bg-slate-800/90 hover:border-indigo-500/70 text-slate-200 flex items-center gap-2 min-w-0 max-w-[290px] transition">
+          <span id="nav-render-dot" class="w-2 h-2 rounded-full {{ 'bg-indigo-400 animate-pulse' if nav_pct > 0 else 'bg-slate-500' }} shrink-0"></span>
+          <span id="nav-render-text" class="truncate font-medium">Render: {{ render_status.current_task }}{% if nav_pct > 0 %} ({{ '%.0f'|format(nav_pct) }}%){% endif %}</span>
+          <span id="nav-render-bar-wrap" class="{{ 'inline-block' if nav_pct > 0 else 'hidden' }} w-14 h-2 rounded-full bg-slate-700 overflow-hidden shrink-0">
+            <span id="nav-render-bar" class="block h-full bg-indigo-400 transition-all duration-500" style="width: {{ nav_pct }}%"></span>
+          </span>
+        </a>
+        <a href="/queue" id="nav-upload-pill" title="Click to manage Upload Worker or skip cooldown"
+           class="px-3.5 py-1.5 rounded-full border border-slate-700/80 bg-slate-800/90 hover:border-indigo-500/70 text-slate-300 flex items-center gap-2 whitespace-nowrap shrink-0 shadow-sm transition">
+          <span id="nav-upload-dot" class="w-2 h-2 rounded-full bg-slate-400 shrink-0"></span>
+          <span id="nav-upload-text" class="font-medium">Upload: {{ upload_status.current_task }}</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="cf-main-enter max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    {% block content %}{% endblock %}
+  </main>
+
+  <!-- Floating Toast Feedback -->
+  <div id="cf-toast" class="fixed bottom-5 right-5 z-50 hidden items-center gap-2 px-4 py-2.5 rounded-xl border border-emerald-600/60 bg-slate-900/95 text-emerald-300 text-sm font-semibold shadow-2xl backdrop-blur">
+    <span id="cf-toast-text">Done</span>
+  </div>
+
+  <!-- Centered Confirmation Modal (replaces native browser top-bar confirm) -->
+  <div id="cf-confirm-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+    <div class="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl p-6 transform transition-all">
+      <h3 id="cf-confirm-title" class="text-lg font-bold text-white mb-2">Confirm Action</h3>
+      <p id="cf-confirm-message" class="text-sm text-slate-300 leading-relaxed mb-6"></p>
+      <div class="flex items-center justify-end gap-3">
+        <button id="cf-confirm-cancel" type="button"
+                class="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-semibold text-slate-200 transition">
+          Cancel
+        </button>
+        <button id="cf-confirm-ok" type="button"
+                class="px-5 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-sm font-bold text-white shadow transition">
+          Confirm
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      // Global centered confirmation modal for any form with data-confirm="..."
+      const modal = document.getElementById('cf-confirm-modal');
+      const titleEl = document.getElementById('cf-confirm-title');
+      const msgEl = document.getElementById('cf-confirm-message');
+      const okBtn = document.getElementById('cf-confirm-ok');
+      const cancelBtn = document.getElementById('cf-confirm-cancel');
+      let pendingForm = null;
+      let pendingSubmitter = null;
+
+      window.cfToast = function (msg) {
+        const t = document.getElementById('cf-toast');
+        const txt = document.getElementById('cf-toast-text');
+        if (!t || !txt) return;
+        txt.textContent = msg;
+        t.classList.remove('hidden');
+        t.classList.add('flex');
+        clearTimeout(window._cfToastTimer);
+        window._cfToastTimer = setTimeout(() => {
+          t.classList.add('hidden');
+          t.classList.remove('flex');
+        }, 2200);
+      };
+
+      window.cfCopyText = function (text, label) {
+        const val = String(text || '');
+        const done = () => window.cfToast(`Copied ${label || 'text'} ✓`);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(val).then(done).catch(() => fallbackCopy(val, done));
+        } else {
+          fallbackCopy(val, done);
+        }
+      };
+
+      function fallbackCopy(val, cb) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = val;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          if (cb) cb();
+        } catch (e) {}
+      }
+
+      function showBtnLoading(btn) {
+        if (!btn || btn.dataset.loading === '1') return;
+        btn.dataset.loading = '1';
+        btn.dataset.origHtml = btn.innerHTML;
+        btn.disabled = true;
+        const orig = btn.textContent.trim();
+        btn.innerHTML = `<span class="cf-spinner"></span>${orig}`;
+      }
+
+      // Restore any disabled buttons if user navigates back via browser history (bfcache)
+      window.addEventListener('pageshow', () => {
+        document.querySelectorAll('button[data-loading="1"]').forEach((btn) => {
+          btn.disabled = false;
+          btn.dataset.loading = '0';
+          if (btn.dataset.origHtml) btn.innerHTML = btn.dataset.origHtml;
+        });
+      });
+
+      function closeConfirmModal() {
+        pendingForm = null;
+        pendingSubmitter = null;
+        if (modal) {
+          modal.classList.add('hidden');
+          modal.classList.remove('flex');
+        }
+      }
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && modal && !modal.classList.contains('hidden')) {
+          closeConfirmModal();
+        }
+      });
+
+      document.addEventListener('submit', (e) => {
+        const form = e.target;
+        const submitter = e.submitter || form?.querySelector('button[type="submit"]');
+        if (form && form.dataset && form.dataset.confirm && form.dataset.confirmed !== '1') {
+          e.preventDefault();
+          pendingForm = form;
+          pendingSubmitter = submitter;
+          if (titleEl) titleEl.textContent = form.dataset.confirmTitle || 'Confirm Action';
+          if (msgEl) msgEl.textContent = form.dataset.confirm;
+          if (okBtn) {
+            okBtn.textContent = form.dataset.confirmBtn || 'Confirm';
+            const tone = form.dataset.confirmTone || 'danger';
+            okBtn.className = tone === 'warn'
+              ? 'px-5 py-2.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-sm font-bold text-white shadow transition'
+              : 'px-5 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-sm font-bold text-white shadow transition';
+          }
+          if (modal) {
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+          }
+          return;
+        }
+        // Instant visual feedback + double-click prevention on submit
+        if (submitter && !form.hasAttribute('data-no-loading')) {
+          setTimeout(() => showBtnLoading(submitter), 0);
+        }
+      });
+
+      okBtn?.addEventListener('click', () => {
+        if (!pendingForm) return;
+        const f = pendingForm;
+        const sub = pendingSubmitter;
+        closeConfirmModal();
+        f.dataset.confirmed = '1';
+        if (sub) showBtnLoading(sub);
+        f.submit();
+      });
+      cancelBtn?.addEventListener('click', closeConfirmModal);
+      modal?.addEventListener('click', (e) => {
+        if (e.target === modal) closeConfirmModal();
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && pendingForm) closeConfirmModal();
+      });
+
+      let prevRenderMode = '';
+      let prevUploadMode = '';
+      let prevUploadTask = '';
+
+      function parseUtcClockToday(hh, mm, ss) {
+        const d = new Date();
+        d.setUTCHours(parseInt(hh, 10), parseInt(mm, 10), parseInt(ss, 10), 0);
+        if (d.getTime() < Date.now() - 12 * 3600 * 1000) {
+          d.setUTCDate(d.getUTCDate() + 1);
+        }
+        return d;
+      }
+
+      function localizeUtcText(txt) {
+        return String(txt || '').replace(/(\d{2}):(\d{2}):(\d{2})\s*UTC/g, (_, hh, mm, ss) => {
+          return parseUtcClockToday(hh, mm, ss).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
+        });
+      }
+
+      async function pollWorkerProgress() {
+        if (document.hidden) return;
+        try {
+          const res = await fetch('/api/health', { cache: 'no-store' });
+          if (!res.ok) return;
+          const data = await res.json();
+          const rw = data.render_worker || {};
+          const uw = data.upload_worker || {};
+          const pct = Number(rw.progress_pct || 0);
+          const task = rw.current_task || 'Idle';
+          const detail = rw.progress_detail || '';
+          const stage = rw.progress_stage || 'idle';
+          const active = !rw.paused && stage !== 'idle' && task !== 'Idle';
+
+          const navRenderPill = document.getElementById('nav-render-pill');
+          const navRenderDot = document.getElementById('nav-render-dot');
+          const navText = document.getElementById('nav-render-text');
+          const navBarWrap = document.getElementById('nav-render-bar-wrap');
+          const navBar = document.getElementById('nav-render-bar');
+          const nextRenderText = active ? `Render: ${task} (${Math.round(pct)}%)` : `Render: ${task}`;
+          if (navText && navText.textContent !== nextRenderText) {
+            navText.textContent = nextRenderText;
+          }
+          const renderMode = active ? 'active' : rw.paused ? 'paused' : 'idle';
+          if (navRenderPill && navRenderDot && renderMode !== prevRenderMode) {
+            prevRenderMode = renderMode;
+            if (renderMode === 'active') {
+              navRenderPill.className = 'px-3.5 py-1.5 rounded-full border border-indigo-500/60 bg-gradient-to-r from-indigo-950/80 to-slate-900 hover:border-indigo-400 text-indigo-100 flex items-center gap-2 min-w-0 max-w-[290px] shadow-md shadow-indigo-950/40 transition';
+              navRenderDot.className = 'w-2 h-2 rounded-full bg-indigo-400 cf-dot-live shrink-0';
+            } else if (renderMode === 'paused') {
+              navRenderPill.className = 'px-3.5 py-1.5 rounded-full border border-rose-500/50 bg-rose-950/60 hover:border-rose-400 text-rose-200 flex items-center gap-2 min-w-0 max-w-[290px] transition';
+              navRenderDot.className = 'w-2 h-2 rounded-full bg-rose-400 shrink-0';
+            } else {
+              navRenderPill.className = 'px-3.5 py-1.5 rounded-full border border-slate-700/80 bg-slate-800/90 hover:border-indigo-500/70 text-slate-300 flex items-center gap-2 min-w-0 max-w-[290px] transition';
+              navRenderDot.className = 'w-2 h-2 rounded-full bg-slate-500 shrink-0';
+            }
+          }
+          if (navBarWrap && navBar) {
+            if (navBarWrap.classList.contains('hidden') === active) {
+              navBarWrap.classList.toggle('hidden', !active);
+              navBarWrap.classList.toggle('inline-block', active);
+            }
+            if (active) navBar.style.width = `${Math.max(2, Math.min(100, pct))}%`;
+          }
+
+          window.__cfCooldownTarget = null;
+          const navUploadPill = document.getElementById('nav-upload-pill');
+          const navUploadDot = document.getElementById('nav-upload-dot');
+          const navUploadText = document.getElementById('nav-upload-text');
+          const uTask = String(uw.current_task || 'Idle');
+
+          if (navUploadPill && navUploadDot && navUploadText) {
+            const cdMatch = uTask.match(/(\d{2}):(\d{2}):(\d{2})\s*UTC/);
+            const isCd = uTask.toLowerCase().includes('cooling down') && Boolean(cdMatch);
+            const isUp = uTask.toLowerCase().includes('uploading') || uTask.toLowerCase().includes('submitting');
+            const isPaused = Boolean(uw.paused) || uTask.toLowerCase() === 'paused';
+            const uploadMode = isCd ? 'cooldown' : isUp ? 'uploading' : isPaused ? 'paused' : 'idle';
+
+            if (isCd) {
+              window.__cfCooldownTarget = parseUtcClockToday(cdMatch[1], cdMatch[2], cdMatch[3]);
+            }
+            if (uploadMode !== prevUploadMode || uTask !== prevUploadTask) {
+              prevUploadMode = uploadMode;
+              prevUploadTask = uTask;
+              if (uploadMode === 'cooldown') {
+                const targetDate = window.__cfCooldownTarget;
+                const secLeft = Math.max(0, Math.floor((targetDate.getTime() - Date.now()) / 1000));
+                const mm = String(Math.floor(secLeft / 60)).padStart(2, '0');
+                const ss = String(secLeft % 60).padStart(2, '0');
+                const loc = targetDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
+                navUploadPill.className = 'px-3.5 py-1.5 rounded-full border border-amber-500/60 bg-gradient-to-r from-amber-950/80 to-slate-900 hover:border-amber-400 text-amber-200 flex items-center gap-2 whitespace-nowrap shrink-0 shadow-md shadow-amber-950/40 transition';
+                navUploadDot.className = 'w-2 h-2 rounded-full bg-amber-400 cf-dot-live shrink-0';
+                navUploadText.innerHTML = `<span class="text-amber-300 font-bold">Cooldown</span> <span id="nav-cd-timer" class="font-mono font-bold text-white">${mm}:${ss}</span> <span class="text-amber-200/75 text-[11px]">&bull; ${loc}</span>`;
+              } else if (uploadMode === 'uploading') {
+                navUploadPill.className = 'px-3.5 py-1.5 rounded-full border border-emerald-500/60 bg-gradient-to-r from-emerald-950/80 to-slate-900 hover:border-emerald-400 text-emerald-200 flex items-center gap-2 whitespace-nowrap shrink-0 shadow-md shadow-emerald-950/40 transition';
+                navUploadDot.className = 'w-2 h-2 rounded-full bg-emerald-400 cf-dot-live shrink-0';
+                navUploadText.innerHTML = `<span class="font-bold text-emerald-300">${uTask}</span>`;
+              } else if (uploadMode === 'paused') {
+                navUploadPill.className = 'px-3.5 py-1.5 rounded-full border border-rose-500/50 bg-rose-950/60 hover:border-rose-400 text-rose-200 flex items-center gap-2 whitespace-nowrap shrink-0 transition';
+                navUploadDot.className = 'w-2 h-2 rounded-full bg-rose-400 shrink-0';
+                navUploadText.textContent = 'Upload: Paused';
+              } else {
+                navUploadPill.className = 'px-3.5 py-1.5 rounded-full border border-slate-700/80 bg-slate-800/90 hover:border-indigo-500/70 text-slate-300 flex items-center gap-2 whitespace-nowrap shrink-0 transition';
+                navUploadDot.className = 'w-2 h-2 rounded-full bg-slate-500 shrink-0';
+                navUploadText.textContent = `Upload: ${localizeUtcText(uTask)}`;
+              }
+            }
+          }
+
+          window.dispatchEvent(new CustomEvent('clipfactory:progress', { detail: { rw, uw, active, pct, task, detail, stage, localizeUtcText } }));
+        } catch (e) {}
+      }
+      pollWorkerProgress();
+      setInterval(pollWorkerProgress, 2500);
+
+      // Zero-DOM-thrash 1-second tick: mutates ONLY textContent of #nav-cd-timer
+      setInterval(() => {
+        const t = window.__cfCooldownTarget;
+        const timerEl = document.getElementById('nav-cd-timer');
+        if (!t || !timerEl || document.hidden) return;
+        const secLeft = Math.max(0, Math.floor((t.getTime() - Date.now()) / 1000));
+        const mm = String(Math.floor(secLeft / 60)).padStart(2, '0');
+        const ss = String(secLeft % 60).padStart(2, '0');
+        timerEl.textContent = `${mm}:${ss}`;
+      }, 1000);
+
+      // Hydrate video file size badges (MB) even without restarting the server
+      document.querySelectorAll('.cf-video-size[data-size-url]').forEach(async (el) => {
+        if (el.textContent.trim()) return;
+        const url = el.getAttribute('data-size-url');
+        if (!url) return;
+        try {
+          let bytes = 0;
+          const headRes = await fetch(url, { method: 'HEAD' });
+          if (headRes.ok) {
+            bytes = Number(headRes.headers.get('content-length') || 0);
+          }
+          if (!bytes) {
+            const rangeRes = await fetch(url, { headers: { Range: 'bytes=0-0' } });
+            const cr = rangeRes.headers.get('content-range') || '';
+            const m = cr.match(/\/(\d+)$/);
+            if (m) bytes = Number(m[1]);
+          }
+          if (bytes > 0) {
+            el.textContent = `${(bytes / 1048576).toFixed(1)} MB`;
+            el.classList.remove('hidden');
+          }
+        } catch (e) {}
+      });
+    })();
+  </script>
+</body>
+</html>

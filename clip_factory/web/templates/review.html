@@ -1,0 +1,614 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="flex flex-wrap items-center justify-between gap-4 mb-6">
+  <div>
+    <h1 class="text-2xl font-bold text-white">
+      {% if current_view == 'saved' %}Saved Videos Library
+      {% elif current_view == 'uploaded' %}Approved List (Queued &amp; Uploaded)
+      {% else %}Fast Human Review Queue{% endif %}
+    </h1>
+    <p class="text-sm text-slate-400">
+      {% if current_view == 'saved' %}Your saved Shorts ready for 1-click channel upload or MP4 download anytime.
+      {% elif current_view == 'uploaded' %}All approved Shorts stay visible here — track upload progress, live YouTube Short links, and Content Rewards status.
+      {% else %}Watch rendered 9:16 Shorts, tweak Title/Description, save for later use, or approve into the Approved List.{% endif %}
+    </p>
+  </div>
+  <div class="flex flex-wrap items-center gap-2">
+    <a href="/review"
+       class="px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition {{ 'bg-indigo-600 text-white shadow-sm' if current_view == 'ready' else 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700' }}">
+      Ready for Review ({{ ready_count }})
+    </a>
+    <a href="/review?view=saved"
+       class="px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition {{ 'bg-sky-600 text-white shadow-sm' if current_view == 'saved' else 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700' }}">
+      Saved Videos ({{ saved_count }})
+    </a>
+    <a href="/review?view=uploaded"
+       class="px-4 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition {{ 'bg-emerald-600 text-white shadow-sm' if current_view == 'uploaded' else 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700' }}">
+      Approved List ({{ uploaded_count|default(0) }})
+    </a>
+  </div>
+</div>
+
+<div id="cf-approved-banner" class="hidden mb-5 rounded-xl border border-emerald-600/70 bg-emerald-950/60 px-4 py-3 text-sm text-emerald-200 flex items-center justify-between gap-3">
+  <div>
+    <strong class="text-emerald-300">&#10003; Approved!</strong>
+    <span id="cf-approved-banner-text">Clip moved to your Approved List and queued for upload.</span>
+  </div>
+  <a href="/review" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 whitespace-nowrap transition">
+    &larr; Back to Ready for Review
+  </a>
+</div>
+
+<!-- Main 2-Column Layout: Shorts on Left, Sticky Peak Times Panel on Right -->
+<div class="flex flex-col xl:flex-row gap-6 items-start">
+  <!-- LEFT: Shorts Review / Saved / Approved Cards -->
+  <div class="flex-1 min-w-0 w-full">
+{% if clips %}
+<div class="mb-4 flex flex-wrap items-center justify-between gap-2.5">
+  <div class="relative flex-1 min-w-[220px] max-w-md">
+    <input id="cf-clip-search" type="search" placeholder="Search clips by title, campaign, #id, or status..."
+           oninput="cfFilterClips()"
+           class="w-full rounded-xl bg-slate-900/90 border border-slate-800 focus:border-indigo-500 focus:outline-none px-3.5 py-2 text-xs text-white placeholder-slate-500" />
+  </div>
+  <span id="cf-clip-match-count" class="text-xs text-slate-400 font-mono">Showing {{ clips|length }} clip{{ '' if clips|length == 1 else 's' }}</span>
+</div>
+<div class="grid grid-cols-1 2xl:grid-cols-2 gap-5">
+  {% for clip in clips %}
+  <div id="clip-card-{{ clip.id }}" data-clip-id="{{ clip.id }}"
+       data-search="{{ (clip.title ~ ' ' ~ clip.campaign_name ~ ' #' ~ clip.id ~ ' ' ~ clip.status)|lower }}"
+       class="cf-clip-card cf-card rounded-2xl border border-slate-800 bg-slate-900/85 shadow-lg overflow-hidden flex flex-col sm:flex-row">
+    <div class="sm:w-56 bg-black flex items-center justify-center shrink-0">
+      <video controls playsinline preload="none" class="cf-lazy-video w-full max-h-[420px] object-contain">
+        <source src="/media/clip/{{ clip.id }}" type="video/mp4" />
+      </video>
+    </div>
+    <div class="p-4 flex-1 flex flex-col justify-between gap-3">
+      <div>
+        <div class="flex items-center justify-between gap-2 mb-2">
+          <span class="text-xs font-semibold text-indigo-300 truncate">{{ clip.campaign_name }}</span>
+          <span class="px-2 py-0.5 rounded bg-emerald-950 border border-emerald-700 text-emerald-300 text-xs font-bold">
+            Score {{ '%.0f'|format(clip.viral_score) }}
+          </span>
+        </div>
+        <p class="text-xs text-slate-400 mb-2 flex flex-wrap items-center gap-2">
+          <span>Clip #{{ clip.id }} &bull; {{ '%.1f'|format(clip.duration_sec) }}s ({{ '%.1f'|format(clip.start_sec) }}s–{{ '%.1f'|format(clip.end_sec) }}s)</span>
+          <span class="cf-video-size px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-[11px] font-mono text-slate-300 {{ '' if (clip.file_size_mb is defined and clip.file_size_mb) else 'hidden' }}"
+                data-size-url="/media/clip/{{ clip.id }}">{% if clip.file_size_mb is defined and clip.file_size_mb %}{{ '%.1f'|format(clip.file_size_mb) }} MB{% endif %}</span>
+          {% if current_view == 'uploaded' %}
+          <span class="px-2 py-0.5 rounded uppercase font-bold text-[10px]
+            {{ 'bg-emerald-950 border border-emerald-700 text-emerald-300' if clip.status in ('uploaded', 'submitted')
+               else 'bg-rose-950 border border-rose-700 text-rose-300' if clip.status == 'failed'
+               else 'bg-amber-950 border border-amber-700 text-amber-300' }}">
+            {{ clip.status }}
+          </span>
+          {% if clip.youtube_url %}
+          <a href="{{ clip.youtube_url }}" target="_blank" class="text-indigo-400 hover:underline font-semibold">
+            {{ 'Open TikTok ↗' if 'tiktok.com' in clip.youtube_url else 'Open YouTube Short ↗' }}
+          </a>
+          {% endif %}
+          {% endif %}
+        </p>
+
+        {% if current_view == 'uploaded' and (clip.submission_status or clip.error_message) %}
+        <div class="mb-2.5 rounded-lg px-2.5 py-1.5 text-[11px] border
+          {{ 'bg-rose-950/60 border-rose-800 text-rose-300' if clip.status == 'failed' or 'error' in (clip.submission_status or '')
+             else 'bg-emerald-950/50 border-emerald-800 text-emerald-300' }}">
+          {% if clip.submission_status %}
+          <div><strong>CR Submit:</strong> {{ clip.submission_status }}</div>
+          {% endif %}
+          {% if clip.error_message %}
+          <div class="mt-0.5 break-words"><strong>Error:</strong> {{ clip.error_message }}</div>
+          {% endif %}
+        </div>
+        {% endif %}
+
+        {% set pl = clip.plan if clip.plan is defined else {} %}
+        {% if pl %}
+        {% set perms = pl.get('editing_permissions') or {} %}
+        {% set z_cues = pl.get('zoom_cues') or [] %}
+        {% set s_cues = pl.get('sfx_cues') or [] %}
+        {% set b_cues = pl.get('broll_cues') or [] %}
+        {% set p_cues = pl.get('popup_cues') or [] %}
+        {% set m_mood = pl.get('music_mood') or 'none' %}
+        {% set c_style = pl.get('content_style') or 'podcast' %}
+        {% set s_style = pl.get('sample_style') or {} %}
+        <div class="mb-3 rounded-lg bg-slate-950/90 border border-slate-800 px-2.5 py-2 text-[11px] space-y-1.5">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="px-1.5 py-0.5 rounded bg-indigo-950 border border-indigo-800 text-indigo-300 font-semibold">
+              Style: {{ c_style }}
+            </span>
+            {% if perms.get('allow_background_music', True) == False %}
+              <span class="px-1.5 py-0.5 rounded bg-rose-950/80 border border-rose-700 text-rose-400 font-bold">
+                &#10005; BG Music Prohibited
+              </span>
+            {% else %}
+              <span class="px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300">
+                BG Music: {{ m_mood }}
+              </span>
+            {% endif %}
+
+            {% if perms.get('allow_zoom_sfx', True) == False %}
+              <span class="px-1.5 py-0.5 rounded bg-rose-950/80 border border-rose-700 text-rose-400 font-bold">
+                &#10005; Zoom &amp; SFX Prohibited
+              </span>
+            {% else %}
+              <span class="px-1.5 py-0.5 rounded bg-slate-800 text-sky-300">
+                Zooms: {{ z_cues|length }}
+              </span>
+              <span class="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300">
+                SFX: {% if s_cues %}{% for s in s_cues %}{{ s.sfx }}@{{ '%.0f'|format(s.at_sec) }}s{% if not loop.last %}, {% endif %}{% endfor %}{% else %}None{% endif %}
+              </span>
+            {% endif %}
+
+            {% if perms.get('allow_broll_overlays', True) == False %}
+              <span class="px-1.5 py-0.5 rounded bg-rose-950/80 border border-rose-700 text-rose-400 font-bold">
+                &#10005; B-Roll / Overlays Prohibited
+              </span>
+            {% else %}
+              <span class="px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300">
+                B-Roll: {{ b_cues|length }}
+              </span>
+              {% if p_cues %}
+              <span class="px-1.5 py-0.5 rounded bg-slate-800 text-fuchsia-300">
+                Pop-ups: {% for p in p_cues %}{{ p.label }}{% if not loop.last %}, {% endif %}{% endfor %}
+              </span>
+              {% endif %}
+            {% endif %}
+
+            {% if perms.get('allow_camera_switching', True) == False %}
+              <span class="px-1.5 py-0.5 rounded bg-rose-950/80 border border-rose-700 text-rose-400 font-bold">
+                &#10005; Camera Switching Prohibited
+              </span>
+            {% endif %}
+
+            {% if s_style.get('uses_top_hook_box') %}
+              <span class="px-1.5 py-0.5 rounded bg-emerald-950 border border-emerald-700 text-emerald-300">
+                Top Hook Box
+              </span>
+            {% endif %}
+          </div>
+        </div>
+        {% endif %}
+
+        <form action="/api/clips/{{ clip.id }}/approve" method="post" data-approve-clip-id="{{ clip.id }}" data-no-loading class="cf-approve-form space-y-2.5">
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="block text-xs text-slate-400">Title / Hook</label>
+              <div class="flex items-center gap-2">
+                <span class="cf-title-len text-[10px] font-mono text-slate-500">{{ (clip.title or '')|length }}/100</span>
+                <button type="button" onclick="cfCopyText(this.closest('div').parentElement.nextElementSibling.value, 'Title')"
+                        class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-300 transition">
+                  Copy
+                </button>
+              </div>
+            </div>
+            <input name="title" value="{{ clip.title }}" required maxlength="100"
+                   oninput="const c=this.previousElementSibling.querySelector('.cf-title-len'); if(c){c.textContent=this.value.length+'/100'; c.classList.toggle('text-amber-400', this.value.length>=90);}"
+                   class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white" />
+          </div>
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="block text-xs text-slate-400">Description &amp; Hashtags</label>
+              <button type="button" onclick="cfCopyText(this.closest('div').nextElementSibling.value, 'Description')"
+                      class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-300 transition">
+                Copy
+              </button>
+            </div>
+            <textarea name="description" rows="3"
+                      class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-slate-200">{{ clip.description }}</textarea>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Target Channel</label>
+            <select name="channel_id" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-white">
+              <option value="">Auto-assign (lowest daily usage)</option>
+              {% for ch in channels %}
+              {% set ch_plat = (ch.platform if ch.platform is defined and ch.platform else 'youtube')|lower %}
+              <option value="{{ ch.id }}" {{ 'selected' if clip.channel_id == ch.id else '' }}>
+                [{{ 'TikTok' if ch_plat == 'tiktok' else 'YouTube' }}] {{ ch.slot_code }} — {{ ch.name }} ({{ ch.uploads_today }}/{{ ch.daily_limit }} today)
+              </option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="flex items-center gap-2.5 pt-2">
+            {% if current_view == 'uploaded' and clip.status == 'uploading' %}
+            <span class="flex-1 py-2.5 px-4 rounded-lg bg-amber-950/70 border border-amber-600/70 text-sm font-bold text-amber-300 text-center">
+              &#9679; Uploading right now...
+            </span>
+            {% elif current_view == 'uploaded' and clip.status in ('uploaded', 'submitted') %}
+            <button type="submit" class="flex-1 py-2.5 px-4 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/60 text-sm font-bold text-indigo-100 shadow-sm transition">
+              Re-Queue / Upload to Another Channel
+            </button>
+            {% elif current_view == 'uploaded' and clip.status == 'approved' %}
+            <button type="submit" class="flex-1 py-2.5 px-4 rounded-lg bg-amber-600/25 hover:bg-amber-600/45 border border-amber-500/60 text-sm font-bold text-amber-200 shadow-sm transition">
+              Update Channel / Keep Queued
+            </button>
+            {% else %}
+            <button type="submit" class="flex-1 py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-bold text-white shadow-sm transition">
+              {{ 'Retry Upload' if current_view == 'uploaded' and clip.status == 'failed' else 'Approve & Queue Upload' }}
+            </button>
+            {% endif %}
+            {% if current_view == 'uploaded' and clip.youtube_url and clip.status != 'submitted' %}
+            <button type="submit" formaction="/api/clips/{{ clip.id }}/retry-submit"
+                    class="py-2.5 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-bold text-white whitespace-nowrap transition">
+              Retry CR Submit
+            </button>
+            {% endif %}
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="submit" formaction="/api/clips/{{ clip.id }}/save"
+                    class="py-2 px-3 rounded-lg bg-sky-600/25 hover:bg-sky-600/45 border border-sky-500/50 text-sm font-semibold text-sky-200 whitespace-nowrap transition">
+              {{ 'Update Saved' if current_view == 'saved' else 'Save for Later' }}
+            </button>
+            <a href="/media/clip/{{ clip.id }}?download=1"
+               class="py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-semibold text-slate-200 text-center whitespace-nowrap transition">
+              Download MP4
+            </a>
+          </div>
+        </form>
+      </div>
+      <form action="/api/clips/{{ clip.id }}/reject" method="post"
+            data-confirm="Move Clip #{{ clip.id }} to rejected? (You can still keep the rendered file on disk.)"
+            data-confirm-title="Reject Clip #{{ clip.id }}?"
+            data-confirm-btn="Reject Clip">
+        <button type="submit" class="w-full py-2 px-4 rounded-lg bg-rose-950/60 hover:bg-rose-900 border border-rose-800 text-sm font-semibold text-rose-200 transition">
+          Reject Clip
+        </button>
+      </form>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="rounded-xl border border-dashed border-slate-700 p-12 text-center text-slate-400">
+  {% if current_view == 'saved' %}
+    No saved clips yet. Click <strong>Save for Later</strong> on any Short in <strong>Ready for Review</strong> to keep it here for future posting.
+  {% elif current_view == 'uploaded' %}
+    No approved clips yet. Click <strong>Approve &amp; Queue Upload</strong> on any Short and it will appear right here in your Approved List.
+  {% else %}
+    No clips waiting for review right now. Queue a source video in <strong>Campaigns</strong> and check <strong>Workers &amp; Logs</strong>.
+  {% endif %}
+</div>
+{% endif %}
+  </div>
+
+  <!-- RIGHT: Sticky Top-Tier Audience Peak Times Sidebar -->
+  <aside class="w-full xl:w-[370px] shrink-0 xl:sticky xl:top-20">
+    <div class="rounded-2xl border border-slate-800 bg-slate-900/90 shadow-xl overflow-hidden">
+      <!-- Header + Local Clock -->
+      <div class="px-4 py-3.5 border-b border-slate-800 bg-slate-950/60 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+          <h2 class="text-xs font-extrabold text-white tracking-wider uppercase">Peak Upload Clock</h2>
+        </div>
+        <span id="cf-local-clock" class="px-2.5 py-1 rounded-md bg-slate-900 border border-slate-700 font-mono text-xs text-slate-200">
+          --:--:--
+        </span>
+      </div>
+
+      <div class="p-4 space-y-4">
+        <!-- Hero Countdown Card (#1 Live or Next Peak) -->
+        <div id="cf-peak-hero" class="rounded-xl border border-indigo-700/60 bg-indigo-950/40 p-3.5 text-center">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-indigo-300">Loading peak schedule...</div>
+        </div>
+
+        <!-- 2x2 Live World Clocks -->
+        <div>
+          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Top-Tier Live Time</div>
+          <div id="cf-peak-clocks" class="grid grid-cols-2 gap-2 text-xs font-mono"></div>
+        </div>
+
+        <!-- All Peak Windows List -->
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400">All Peak Windows</span>
+            <span class="text-[10px] text-slate-500">Shorts Algorithm Timing</span>
+          </div>
+          <ul id="cf-peak-list" class="space-y-2 text-xs"></ul>
+        </div>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<script>
+  function cfFilterClips() {
+    const q = (document.getElementById('cf-clip-search')?.value || '').trim().toLowerCase();
+    let shown = 0;
+    document.querySelectorAll('.cf-clip-card').forEach((card) => {
+      const hay = card.getAttribute('data-search') || '';
+      const ok = !q || hay.includes(q);
+      card.classList.toggle('hidden', !ok);
+      if (ok) shown += 1;
+    });
+    const cnt = document.getElementById('cf-clip-match-count');
+    if (cnt) cnt.textContent = `Showing ${shown} clip${shown === 1 ? '' : 's'}`;
+  }
+
+  (function () {
+    // 1. Show highlight banner when arriving in Approved List right after clicking Approve
+    const params = new URLSearchParams(window.location.search);
+    const approvedId = params.get('approved_id');
+    if (approvedId) {
+      const banner = document.getElementById('cf-approved-banner');
+      const txt = document.getElementById('cf-approved-banner-text');
+      if (banner) {
+        if (txt) txt.textContent = `Clip #${approvedId} is now in your Approved List and queued for upload.`;
+        banner.classList.remove('hidden');
+      }
+      const card = document.getElementById(`clip-card-${approvedId}`);
+      if (card) {
+        card.classList.remove('border-slate-800');
+        card.classList.add('border-emerald-500', 'ring-2', 'ring-emerald-500/40');
+        card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+
+    // 2. Lazy-load video metadata only as clips scroll into view + auto-pause other videos on play
+    const videos = Array.from(document.querySelectorAll('video.cf-lazy-video'));
+    if ('IntersectionObserver' in window) {
+      const io = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.preload = 'metadata';
+            io.unobserve(entry.target);
+          }
+        });
+      }, { rootMargin: '150px 0px' });
+      videos.forEach((v) => io.observe(v));
+    } else {
+      videos.slice(0, 4).forEach((v) => { v.preload = 'metadata'; });
+    }
+    videos.forEach((v) => {
+      v.addEventListener('play', () => {
+        videos.forEach((other) => { if (other !== v && !other.paused) other.pause(); });
+      });
+    });
+
+    // 3. Intercept Approve submit cleanly (single spinner, zero collision with Save / Retry CR Submit)
+    document.querySelectorAll('form.cf-approve-form').forEach((form) => {
+      form.addEventListener('submit', async (e) => {
+        const submitter = e.submitter;
+        if (submitter && submitter.getAttribute('formaction')) {
+          submitter.disabled = true;
+          submitter.innerHTML = `<span class="cf-spinner"></span>${submitter.textContent.trim()}`;
+          return;
+        }
+        e.preventDefault();
+        const clipId = form.getAttribute('data-approve-clip-id');
+        if (submitter) {
+          submitter.disabled = true;
+          submitter.innerHTML = '<span class="cf-spinner"></span>Approving...';
+        }
+        try {
+          await fetch(form.action, {
+            method: 'POST',
+            body: new FormData(form),
+            redirect: 'follow',
+          });
+        } catch (err) {}
+        window.location.href = `/review?view=uploaded&approved_id=${encodeURIComponent(clipId || '')}`;
+      });
+    });
+
+    // 4. Zero-lag Top-Tier Audience Peak Time Live Clock & Reverse Countdown
+    // Caches Intl formatters & only updates .textContent per second (prevents Tailwind CDN re-parse lag!)
+    const PEAK_REGIONS = [
+      { code: 'US/CA', label: 'US & Canada (ET)', tz: 'America/New_York', windows: [
+        { id: 'us_golden', name: 'Golden Peak (ET+PT overlap)', startH: 16, startM: 0, endH: 20, endM: 0 },
+        { id: 'us_lunch', name: 'Lunch Break Surge', startH: 12, startM: 0, endH: 14, endM: 0 },
+      ]},
+      { code: 'US-W', label: 'US West / CA (PT)', tz: 'America/Los_Angeles', windows: [
+        { id: 'usw_eve', name: 'Evening Wind-Down', startH: 17, startM: 0, endH: 21, endM: 0 },
+      ]},
+      { code: 'UK', label: 'UK (London)', tz: 'Europe/London', windows: [
+        { id: 'uk_eve', name: 'Commute & Evening Peak', startH: 17, startM: 0, endH: 20, endM: 0 },
+      ]},
+      { code: 'AU', label: 'Australia (Sydney)', tz: 'Australia/Sydney', windows: [
+        { id: 'au_eve', name: 'Evening Peak', startH: 18, startM: 0, endH: 21, endM: 0 },
+      ]},
+    ];
+
+    const TZ_FMT = {};
+    PEAK_REGIONS.forEach((r) => {
+      TZ_FMT[r.tz] = new Intl.DateTimeFormat('en-GB', {
+        timeZone: r.tz, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+      });
+    });
+
+    function getTzParts(date, tz) {
+      const parts = TZ_FMT[tz].formatToParts(date);
+      let h = 0, m = 0, s = 0;
+      for (const p of parts) {
+        if (p.type === 'hour') h = parseInt(p.value, 10) % 24;
+        else if (p.type === 'minute') m = parseInt(p.value, 10);
+        else if (p.type === 'second') s = parseInt(p.value, 10);
+      }
+      return { h, m, s, secOfDay: h * 3600 + m * 60 + s };
+    }
+
+    function fmt2(n) { return String(Math.max(0, Math.floor(n))).padStart(2, '0'); }
+    function fmtHMS(totalSec) {
+      const sec = Math.max(0, Math.floor(totalSec));
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = sec % 60;
+      return `${fmt2(h)}:${fmt2(m)}:${fmt2(s)}`;
+    }
+    function fmtWindow(w) {
+      return `${fmt2(w.startH)}.${fmt2(w.startM)} - ${fmt2(w.endH)}.${fmt2(w.endM)}`;
+    }
+
+    let lastPeakStructKey = '';
+    const localClockEl = document.getElementById('cf-local-clock');
+    const heroEl = document.getElementById('cf-peak-hero');
+    const clocksEl = document.getElementById('cf-peak-clocks');
+    const listEl = document.getElementById('cf-peak-list');
+
+    function renderPeakClocks() {
+      if (!clocksEl || !listEl || document.hidden) return;
+
+      const now = new Date();
+      const rows = [];
+      const regStates = [];
+
+      const localStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+      if (localClockEl) {
+        let valEl = document.getElementById('cf-local-clock-val');
+        if (!valEl) {
+          localClockEl.innerHTML = '<span class="text-slate-400">You:</span> <strong id="cf-local-clock-val" class="text-white"></strong>';
+          valEl = document.getElementById('cf-local-clock-val');
+        }
+        if (valEl) valEl.textContent = localStr;
+      }
+
+      PEAK_REGIONS.forEach((reg, idx) => {
+        const tp = getTzParts(now, reg.tz);
+        const nowStr = `${fmt2(tp.h)}:${fmt2(tp.m)}:${fmt2(tp.s)}`;
+        let regLive = false;
+
+        reg.windows.forEach((w) => {
+          const startSec = w.startH * 3600 + w.startM * 60;
+          const endSec = w.endH * 3600 + w.endM * 60;
+          const durSec = Math.max(1, endSec - startSec);
+          const isLive = tp.secOfDay >= startSec && tp.secOfDay < endSec;
+          if (isLive) regLive = true;
+
+          let remainSec = 0;
+          let elapsedPct = 0;
+          if (isLive) {
+            remainSec = endSec - tp.secOfDay;
+            elapsedPct = Math.min(100, Math.max(0, ((tp.secOfDay - startSec) / durSec) * 100));
+          } else if (tp.secOfDay < startSec) {
+            remainSec = startSec - tp.secOfDay;
+          } else {
+            remainSec = (86400 - tp.secOfDay) + startSec;
+          }
+
+          const deltaToStartMs = (isLive ? -(tp.secOfDay - startSec) : remainSec) * 1000;
+          const localStart = new Date(now.getTime() + deltaToStartMs);
+          const localEnd = new Date(localStart.getTime() + durSec * 1000);
+          const localRange = `${localStart.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}–${localEnd.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}`;
+
+          const durHours = (durSec / 3600).toFixed(0);
+          const isPrePeak = !isLive && remainSec <= 3600;
+          rows.push({
+            id: w.id,
+            code: reg.code,
+            label: reg.label,
+            windowName: w.name,
+            windowStr: fmtWindow(w),
+            durLabel: `${durHours}H`,
+            localRange,
+            isLive,
+            isPrePeak,
+            remainSec,
+            elapsedPct,
+          });
+        });
+
+        regStates.push({ idx, code: reg.code, nowStr, regLive });
+      });
+
+      rows.sort((a, b) => {
+        if (a.isLive !== b.isLive) return a.isLive ? -1 : 1;
+        if (a.isPrePeak !== b.isPrePeak) return a.isPrePeak ? -1 : 1;
+        return a.remainSec - b.remainSec;
+      });
+
+      const structKey = rows.map((r) => `${r.id}:${r.isLive ? 2 : r.isPrePeak ? 1 : 0}`).join('|');
+
+      // Rebuild DOM ONLY when active/pre-peak order changes (e.g., once an hour); otherwise only update textContent!
+      if (structKey !== lastPeakStructKey) {
+        lastPeakStructKey = structKey;
+
+        if (heroEl && rows.length > 0) {
+          const top = rows[0];
+          if (top.isLive) {
+            heroEl.className = 'rounded-xl border border-emerald-500/70 bg-gradient-to-br from-emerald-950/80 to-slate-950 p-3.5 text-center shadow-inner';
+            heroEl.innerHTML = `
+              <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold uppercase tracking-wider mb-1.5">&#9679; LIVE PEAK NOW</div>
+              <div class="text-sm font-bold text-white">${top.label} &bull; ${top.windowStr}</div>
+              <div id="cf-hero-timer" class="font-mono text-3xl font-extrabold text-emerald-300 tracking-tight my-1">${fmtHMS(top.remainSec)}</div>
+              <div class="text-[11px] text-emerald-200/80 mb-2">remaining in ${top.windowName} (Your time ${top.localRange})</div>
+              <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden"><div id="cf-hero-bar" class="h-full bg-emerald-400" style="width: ${100 - top.elapsedPct}%"></div></div>`;
+          } else if (top.isPrePeak) {
+            heroEl.className = 'rounded-xl border border-amber-500/70 bg-gradient-to-br from-amber-950/70 to-slate-950 p-3.5 text-center';
+            heroEl.innerHTML = `
+              <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-extrabold uppercase tracking-wider mb-1.5">&#9889; POST NOW (PRE-PEAK)</div>
+              <div class="text-sm font-bold text-white">${top.label} &bull; ${top.windowStr}</div>
+              <div id="cf-hero-timer" class="font-mono text-3xl font-extrabold text-amber-300 tracking-tight my-1">${fmtHMS(top.remainSec)}</div>
+              <div class="text-[11px] text-amber-200/80">until peak starts &bull; Ideal time to upload for indexing!</div>`;
+          } else {
+            heroEl.className = 'rounded-xl border border-indigo-700/60 bg-gradient-to-br from-indigo-950/60 to-slate-950 p-3.5 text-center';
+            heroEl.innerHTML = `
+              <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-600/30 border border-indigo-500/50 text-indigo-200 text-[10px] font-bold uppercase tracking-wider mb-1.5">&#9201; NEXT PEAK WINDOW</div>
+              <div class="text-sm font-bold text-white">${top.label} &bull; ${top.windowStr}</div>
+              <div id="cf-hero-timer" class="font-mono text-3xl font-extrabold text-indigo-300 tracking-tight my-1">${fmtHMS(top.remainSec)}</div>
+              <div class="text-[11px] text-slate-400">Your local time: <strong class="text-slate-200">${top.localRange}</strong></div>`;
+          }
+        }
+
+        clocksEl.innerHTML = regStates.map((rs) => `
+          <div class="px-2.5 py-2 rounded-lg border ${rs.regLive ? 'bg-emerald-950/60 border-emerald-600/70' : 'bg-slate-950/80 border-slate-800'} flex items-center justify-between gap-1">
+            <span class="text-[11px] font-semibold ${rs.regLive ? 'text-emerald-300' : 'text-slate-400'}">${rs.code}</span>
+            <strong id="cf-tz-clock-${rs.idx}" class="text-xs ${rs.regLive ? 'text-white' : 'text-indigo-300'}">${rs.nowStr}</strong>
+          </div>`).join('');
+
+        listEl.innerHTML = rows.map((r) => {
+          if (r.isLive) {
+            return `<li class="p-2.5 rounded-xl bg-emerald-950/45 border border-emerald-600/60 border-l-4 border-l-emerald-400">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-bold text-white">${r.label}</span>
+                <span id="cf-row-timer-${r.id}" class="px-2 py-0.5 rounded-md bg-emerald-600 text-white font-mono text-[11px] font-bold">${fmtHMS(r.remainSec)} left</span>
+              </div>
+              <div class="mt-1 flex items-center justify-between text-[11px] text-emerald-200/90">
+                <span class="font-mono">${r.windowStr} (${r.durLabel})</span>
+                <span class="text-slate-300">You: ${r.localRange}</span>
+              </div></li>`;
+          }
+          if (r.isPrePeak) {
+            return `<li class="p-2.5 rounded-xl bg-amber-950/35 border border-amber-600/60 border-l-4 border-l-amber-400">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-bold text-white">${r.label}</span>
+                <span id="cf-row-timer-${r.id}" class="px-2 py-0.5 rounded-md bg-amber-500 text-slate-950 font-mono text-[11px] font-bold">In ${fmtHMS(r.remainSec)}</span>
+              </div>
+              <div class="mt-1 flex items-center justify-between text-[11px] text-amber-200/90">
+                <span class="font-mono">${r.windowStr} (${r.durLabel})</span>
+                <span class="text-slate-300">You: ${r.localRange}</span>
+              </div></li>`;
+          }
+          return `<li class="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 border-l-4 border-l-indigo-500/70">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold text-slate-200">${r.label}</span>
+              <span id="cf-row-timer-${r.id}" class="font-mono text-[11px] font-semibold text-indigo-300">In ${fmtHMS(r.remainSec)}</span>
+            </div>
+            <div class="mt-1 flex items-center justify-between text-[11px] text-slate-400">
+              <span class="font-mono">${r.windowStr} (${r.durLabel})</span>
+              <span>You: ${r.localRange}</span>
+            </div></li>`;
+        }).join('');
+        return;
+      }
+
+      // Fast path (every 1s): pure textContent updates only — 0 DOM rebuilds, 0 Tailwind re-parses!
+      if (rows.length > 0) {
+        const heroTimer = document.getElementById('cf-hero-timer');
+        if (heroTimer) heroTimer.textContent = fmtHMS(rows[0].remainSec);
+        const heroBar = document.getElementById('cf-hero-bar');
+        if (heroBar && rows[0].isLive) heroBar.style.width = `${(100 - rows[0].elapsedPct).toFixed(1)}%`;
+      }
+      regStates.forEach((rs) => {
+        const el = document.getElementById(`cf-tz-clock-${rs.idx}`);
+        if (el) el.textContent = rs.nowStr;
+      });
+      rows.forEach((r) => {
+        const el = document.getElementById(`cf-row-timer-${r.id}`);
+        if (el) el.textContent = r.isLive ? `${fmtHMS(r.remainSec)} left` : `In ${fmtHMS(r.remainSec)}`;
+      });
+    }
+
+    renderPeakClocks();
+    setInterval(renderPeakClocks, 1000);
+  })();
+</script>
+{% endblock %}

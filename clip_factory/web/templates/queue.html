@@ -1,0 +1,216 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="flex flex-wrap items-center justify-between gap-4 mb-6">
+  <div>
+    <h1 class="text-2xl font-bold text-white">Workers, Pipeline Queue &amp; Logs</h1>
+    <p class="text-sm text-slate-400">
+      Active FFmpeg Video Encoder: <code class="text-emerald-400 font-semibold">{{ encoder }}</code> &bull; Single-concurrency render &amp; upload queues.
+    </p>
+  </div>
+  <div class="flex items-center gap-3">
+    <label class="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-300 cursor-pointer select-none">
+      <input id="cf-queue-autorefresh" type="checkbox" class="h-3.5 w-3.5 rounded bg-slate-950 border-slate-700" />
+      Auto-refresh (15s)
+    </label>
+    <a href="/queue" class="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-semibold text-slate-100 whitespace-nowrap transition">
+      Refresh Status
+    </a>
+  </div>
+</div>
+
+<!-- Worker Control Cards -->
+<div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+  <div class="rounded-xl border border-slate-800 bg-slate-900/80 p-5">
+    <div class="flex items-center justify-between gap-3">
+      <div class="min-w-0">
+        <div class="text-xs uppercase text-slate-400 font-semibold">Render Worker (1 clip at a time)</div>
+        <div id="rw-task-label" class="text-base font-bold text-white mt-1 truncate">{{ render_status.current_task }}</div>
+      </div>
+      <div class="flex gap-2.5 shrink-0">
+        <form action="/api/workers/render/{{ 'resume' if render_status.paused else 'pause' }}" method="post">
+          <button type="submit" class="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-semibold text-white whitespace-nowrap transition">
+            {{ 'Resume' if render_status.paused else 'Pause' }}
+          </button>
+        </form>
+        <form action="/api/workers/render/wake" method="post">
+          <button type="submit" class="px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-semibold text-white whitespace-nowrap shadow-sm transition">
+            Wake Now
+          </button>
+        </form>
+      </div>
+    </div>
+    {% set rw_active = (not render_status.paused) and (render_status.progress_stage not in ('idle', 'paused')) %}
+    <div id="rw-progress-wrap" class="mt-3.5 {{ '' if rw_active else 'hidden' }}">
+      <div class="flex items-center justify-between text-xs mb-1.5">
+        <span id="rw-progress-detail" class="text-slate-300 truncate">{{ render_status.progress_detail or 'Working...' }}</span>
+        <span id="rw-progress-pct" class="font-mono font-bold text-indigo-300 shrink-0 ml-2">{{ '%.1f'|format(render_status.progress_pct or 0) }}%</span>
+      </div>
+      <div class="w-full h-3 rounded-full bg-slate-800 overflow-hidden border border-slate-700/80">
+        <div id="rw-progress-bar" class="h-full rounded-full bg-gradient-to-r from-indigo-500 via-sky-400 to-emerald-400 transition-all duration-500"
+             style="width: {{ render_status.progress_pct or 0 }}%"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="rounded-xl border border-slate-800 bg-slate-900/80 p-5 flex items-center justify-between gap-3">
+    <div class="min-w-0">
+      <div class="text-xs uppercase text-slate-400 font-semibold">Upload Worker (1 browser + 15–30m delay)</div>
+      <div id="uw-task-label" class="text-base font-bold text-white mt-1 truncate">{{ upload_status.current_task }}</div>
+    </div>
+    <div class="flex gap-2.5 shrink-0">
+      <form action="/api/workers/upload/{{ 'resume' if upload_status.paused else 'pause' }}" method="post">
+        <button type="submit" class="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-semibold text-white whitespace-nowrap transition">
+          {{ 'Resume' if upload_status.paused else 'Pause' }}
+        </button>
+      </form>
+      <form action="/api/workers/upload/wake" method="post">
+        <button type="submit" class="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold text-white whitespace-nowrap shadow-sm transition">
+          Trigger Next / Skip Cooldown
+        </button>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Pipeline Counters -->
+{% set counter_colors = {
+  'planned': 'border-t-indigo-500 text-indigo-300',
+  'rendering': 'border-t-sky-400 text-sky-300',
+  'ready_for_review': 'border-t-violet-400 text-violet-300',
+  'approved': 'border-t-amber-400 text-amber-300',
+  'uploading': 'border-t-cyan-400 text-cyan-300',
+  'submitted': 'border-t-emerald-400 text-emerald-300',
+  'failed': 'border-t-rose-500 text-rose-300'
+} %}
+<div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 mb-6">
+  {% for st in ['planned', 'rendering', 'ready_for_review', 'approved', 'uploading', 'submitted', 'failed'] %}
+  <div class="rounded-xl border border-slate-800 border-t-2 {{ counter_colors.get(st, 'border-t-slate-600 text-white') }} bg-slate-900/80 p-3.5 text-center shadow-sm">
+    <div class="text-2xl font-extrabold">{{ counts.get(st, 0) }}</div>
+    <div class="text-[11px] uppercase tracking-wide text-slate-400 mt-0.5 font-semibold">{{ st.replace('_', ' ') }}</div>
+  </div>
+  {% endfor %}
+</div>
+
+<!-- Clips Table -->
+<div class="rounded-xl border border-slate-800 bg-slate-900/70 overflow-hidden mb-6">
+  <div class="px-4 py-3 border-b border-slate-800 font-semibold text-sm text-white">Recent Clips Pipeline</div>
+  <div class="overflow-x-auto">
+    <table class="w-full text-left text-xs">
+      <thead class="bg-slate-950 text-slate-400 uppercase">
+        <tr>
+          <th class="px-4 py-2.5">ID</th>
+          <th class="px-4 py-2.5">Title</th>
+          <th class="px-4 py-2.5">Campaign</th>
+          <th class="px-4 py-2.5">Channel</th>
+          <th class="px-4 py-2.5">Status</th>
+          <th class="px-4 py-2.5">YouTube / CR</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-800">
+        {% for cl in clips %}
+        <tr class="hover:bg-slate-800/40">
+          <td class="px-4 py-2.5 font-mono text-slate-400">#{{ cl.id }}</td>
+          <td class="px-4 py-2.5 font-medium text-white max-w-xs truncate">{{ cl.title }}</td>
+          <td class="px-4 py-2.5 text-slate-300">{{ cl.campaign_name }}</td>
+          <td class="px-4 py-2.5 font-mono text-indigo-300">{{ cl.channel_slot or '—' }}</td>
+          <td class="px-4 py-2.5">
+            <span class="px-2 py-0.5 rounded-md uppercase font-bold text-[10px] border
+              {{ 'bg-emerald-950/70 border-emerald-700 text-emerald-300' if cl.status in ('uploaded', 'submitted')
+                 else 'bg-rose-950/70 border-rose-700 text-rose-300' if cl.status == 'failed'
+                 else 'bg-amber-950/70 border-amber-700 text-amber-300' if cl.status in ('approved', 'uploading')
+                 else 'bg-indigo-950/70 border-indigo-700 text-indigo-300' if cl.status in ('ready_for_review', 'rendering')
+                 else 'bg-slate-800 border-slate-700 text-slate-300' }}">{{ cl.status }}</span>
+          </td>
+          <td class="px-4 py-2.5 text-slate-300">
+            {% if cl.youtube_url %}
+              <a href="{{ cl.youtube_url }}" target="_blank" class="text-indigo-400 hover:underline">Short Link</a>
+            {% endif %}
+            {% if cl.submission_status %}
+              <span class="text-slate-400 ml-1">({{ cl.submission_status }})</span>
+            {% elif cl.error_message %}
+              <span class="text-rose-400">{{ cl.error_message[:90] }}</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="px-4 py-6 text-center text-slate-500">No clips yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Job Logs -->
+<div class="rounded-xl border border-slate-800 bg-slate-900/70 overflow-hidden">
+  <div class="px-4 py-3 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+    <span class="font-semibold text-sm text-white">Recent Worker Logs</span>
+    <div class="flex items-center gap-1.5 text-xs">
+      <button type="button" onclick="cfFilterLogs('ALL')" class="cf-log-filter px-2.5 py-1 rounded-md bg-indigo-600 text-white font-semibold" data-filter="ALL">All</button>
+      <button type="button" onclick="cfFilterLogs('ERROR')" class="cf-log-filter px-2.5 py-1 rounded-md bg-slate-800 text-rose-300 hover:bg-slate-700 font-semibold" data-filter="ERROR">Errors</button>
+      <button type="button" onclick="cfFilterLogs('WARN')" class="cf-log-filter px-2.5 py-1 rounded-md bg-slate-800 text-amber-300 hover:bg-slate-700 font-semibold" data-filter="WARN">Warnings</button>
+      <button type="button" onclick="cfFilterLogs('upload_worker')" class="cf-log-filter px-2.5 py-1 rounded-md bg-slate-800 text-emerald-300 hover:bg-slate-700 font-semibold" data-filter="upload_worker">Uploads</button>
+    </div>
+  </div>
+  <div id="cf-logs-list" class="divide-y divide-slate-800/70 max-h-96 overflow-y-auto font-mono text-xs">
+    {% for log in logs %}
+    <div class="cf-log-row px-4 py-2 flex items-start gap-3 hover:bg-slate-800/30" data-level="{{ log.level }}" data-worker="{{ log.worker_name }}">
+      <span class="text-slate-500 shrink-0">{{ log.created_at }}</span>
+      <span class="shrink-0 font-bold {{ 'text-rose-400' if log.level == 'ERROR' else 'text-amber-400' if log.level == 'WARN' else 'text-emerald-400' }}">{{ log.level }}</span>
+      <span class="text-indigo-300 shrink-0">[{{ log.worker_name }}]</span>
+      <span class="text-slate-200">{{ log.message }}</span>
+    </div>
+    {% else %}
+    <div class="px-4 py-6 text-center text-slate-500">No logs yet.</div>
+    {% endfor %}
+  </div>
+</div>
+
+<script>
+  (function () {
+    const chk = document.getElementById('cf-queue-autorefresh');
+    if (chk) {
+      chk.checked = sessionStorage.getItem('cf_queue_ar') === '1';
+      chk.addEventListener('change', () => {
+        sessionStorage.setItem('cf_queue_ar', chk.checked ? '1' : '0');
+      });
+      setInterval(() => {
+        if (chk.checked) window.location.reload();
+      }, 15000);
+    }
+  })();
+
+  function cfFilterLogs(mode) {
+    document.querySelectorAll('.cf-log-filter').forEach((btn) => {
+      const active = btn.getAttribute('data-filter') === mode;
+      btn.classList.toggle('bg-indigo-600', active);
+      btn.classList.toggle('text-white', active);
+      btn.classList.toggle('bg-slate-800', !active);
+    });
+    document.querySelectorAll('.cf-log-row').forEach((row) => {
+      const lvl = row.getAttribute('data-level') || '';
+      const wrk = row.getAttribute('data-worker') || '';
+      const show = mode === 'ALL' || lvl === mode || wrk === mode;
+      row.classList.toggle('hidden', !show);
+    });
+  }
+
+  window.addEventListener('clipfactory:progress', (ev) => {
+    const { uw, active, pct, task, detail, localizeUtcText } = ev.detail;
+    const taskEl = document.getElementById('rw-task-label');
+    const wrapEl = document.getElementById('rw-progress-wrap');
+    const detailEl = document.getElementById('rw-progress-detail');
+    const pctEl = document.getElementById('rw-progress-pct');
+    const barEl = document.getElementById('rw-progress-bar');
+    if (taskEl) taskEl.textContent = task;
+    if (wrapEl) wrapEl.classList.toggle('hidden', !active);
+    if (detailEl) detailEl.textContent = detail || 'Working...';
+    if (pctEl) pctEl.textContent = `${pct.toFixed(1)}%`;
+    if (barEl) barEl.style.width = `${Math.max(2, Math.min(100, pct))}%`;
+
+    const uwEl = document.getElementById('uw-task-label');
+    if (uwEl && uw && uw.current_task) {
+      uwEl.textContent = localizeUtcText ? localizeUtcText(uw.current_task) : uw.current_task;
+    }
+  });
+</script>
+{% endblock %}

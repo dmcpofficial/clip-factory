@@ -1,0 +1,202 @@
+from __future__ import annotations
+
+import hashlib
+import re
+from pathlib import Path
+from typing import Any
+
+import cv2
+import httpx
+import numpy as np
+
+from config import settings
+
+
+BROLL_CACHE_DIR = settings.assets_dir / "broll"
+USER_AGENT = "ClipFactory/1.0 (Local Shorts Editor; https://localhost)"
+
+
+def _slugify(query: str) -> str:
+    clean = re.sub(r"[^a-z0-9]+", "_", query.lower()).strip("_")[:48]
+    digest = hashlib.md5(query.lower().encode("utf-8")).hexdigest()[:8]
+    return f"{clean or 'broll'}_{digest}"
+
+
+def fetch_broll_image(search_query: str, timeout_sec: float = 10.0) -> Path | None:
+    """
+    Fetch a clean, free-to-use contextual photo from Wikimedia Commons for a B-roll cutaway,
+    caching locally in assets/broll/. Returns None on network failure (never crashes render).
+    """
+    query = (search_query or "").strip()
+    if not query:
+        return None
+
+    BROLL_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cached_path = BROLL_CACHE_DIR / f"{_slugify(query)}.jpg"
+    if cached_path.exists() and cached_path.stat().st_size > 8_000:
+        return cached_path
+
+    headers = {"User-Agent": USER_AGENT}
+    candidate_urls: list[str] = []
+
+    try:
+        with httpx.Client(timeout=timeout_sec, follow_redirects=True, headers=headers) as client:
+            # 1. Openverse API (free, CC-licensed high-res photography, no API key required)
+            try:
+                ov = client.get(
+                    "https://api.openverse.org/v1/images/",
+                    params={"q": query, "page_size": 5, "mature": "false"},
+                )
+                if ov.status_code == 200:
+                    for item in ov.json().get("results") or []:
+                        u = item.get("url") or item.get("thumbnail")
+                        if u and str(u).lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+                            candidate_urls.append(str(u))
+            except Exception:
+                pass
+
+            # 2. Wikimedia Commons fallback
+            if not candidate_urls:
+                try:
+                    resp = client.get(
+                        "https://commons.wikimedia.org/w/api.php",
+                        params={
+                            "action": "query",
+                            "format": "json",
+                            "generator": "search",
+                            "gsrnamespace": 6,
+                            "gsrsearch": query,
+                            "gsrlimit": 8,
+                            "prop": "imageinfo",
+                            "iiprop": "url|size|mime",
+                            "iiurlwidth": 1080,
+                        },
+                    )
+                    if resp.status_code == 200:
+                        pages = (resp.json().get("query") or {}).get("pages") or {}
+                        for page in pages.values():
+                            infos = page.get("imageinfo") or []
+                            if not infos:
+                                continue
+                            info = infos[0]
+                            mime = str(info.get("mime") or "").lower()
+                            if mime not in ("image/jpeg", "image/png", "image/webp"):
+                                continue
+                            w = int(info.get("width") or 0)
+                            h = int(info.get("height") or 0)
+                            if w < 500 or h < 350:
+                                continue
+                            img_url = info.get("thumburl") or info.get("url")
+                            if img_url:
+                                candidate_urls.append(str(img_url))
+                except Exception:
+                    pass
+
+            for url in candidate_urls[:4]:
+                try:
+                    img_resp = client.get(url)
+                    if img_resp.status_code == 200 and len(img_resp.content) > 8_000:
+                        arr = np.frombuffer(img_resp.content, dtype=np.uint8)
+                        img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+                        if img is not None and img.shape[0] >= 300 and img.shape[1] >= 400:
+                            cv2.imwrite(str(cached_path), img, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+                            return cached_path
+                except Exception:
+                    continue
+    except Exception:
+        return None
+    return None
+
+
+def prepare_broll_overlays(broll_cues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    Download/load B-roll images into memory for each cue.
+    Returns list of dicts: {at_sec, end_sec, style, image_bgr}.
+    """
+    ready: list[dict[str, Any]] = []
+    for cue in broll_cues or []:
+        query = str(cue.get("search_query") or "").strip()
+        if not query:
+            continue
+        img_path = fetch_broll_image(query)
+        if not img_path:
+            continue
+        img = cv2.imread(str(img_path), cv2.IMREAD_COLOR)
+        if img is None:
+            continue
+        at = max(0.5, float(cue.get("at_sec", 0.0)))
+        dur = float(np.clip(float(cue.get("duration_sec", 2.5)), 1.5, 4.0))
+        ready.append(
+            {
+                "at_sec": at,
+                "end_sec": at + dur,
+                "style": str(cue.get("style") or "pip_top"),
+                "image_bgr": img,
+            }
+        )
+    return ready
+
+
+def fetch_logo_image(logo_domain: str, fallback_query: str = "", timeout_sec: float = 8.0) -> Path | None:
+    """
+    Fetch a crisp, square brand logo/icon for a tasteful pop-up badge (e.g. amazon.com -> Amazon logo).
+    Caches locally in assets/broll/logo_<slug>.png.
+    """
+    domain = re.sub(r"^https?://", "", (logo_domain or "").strip().lower()).split("/")[0]
+    BROLL_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+    if domain:
+        cached = BROLL_CACHE_DIR / f"logo_{_slugify(domain)}.png"
+        if cached.exists() and cached.stat().st_size > 1_000:
+            return cached
+        urls = [
+            f"https://www.google.com/s2/favicons?domain={domain}&sz=256",
+            f"https://logo.clearbit.com/{domain}?size=256",
+        ]
+        headers = {"User-Agent": USER_AGENT}
+        try:
+            with httpx.Client(timeout=timeout_sec, follow_redirects=True, headers=headers) as client:
+                for u in urls:
+                    try:
+                        resp = client.get(u)
+                        if resp.status_code == 200 and len(resp.content) > 600:
+                            arr = np.frombuffer(resp.content, dtype=np.uint8)
+                            img = cv2.imdecode(arr, cv2.IMREAD_UNCHANGED)
+                            if img is not None and img.shape[0] >= 32 and img.shape[1] >= 32:
+                                cv2.imwrite(str(cached), img)
+                                return cached
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+
+    if fallback_query:
+        return fetch_broll_image(fallback_query, timeout_sec=timeout_sec)
+    return None
+
+
+def prepare_popup_overlays(popup_cues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    Download/load brand logos or contextual icons for tasteful pop-up badges.
+    Returns list of dicts: {at_sec, end_sec, label, icon_img}.
+    """
+    ready: list[dict[str, Any]] = []
+    for cue in popup_cues or []:
+        label = str(cue.get("label") or "").strip()[:28]
+        domain = str(cue.get("logo_domain") or "").strip()
+        query = str(cue.get("search_query") or label).strip()
+        if not label and not domain:
+            continue
+        icon_path = fetch_logo_image(domain, fallback_query=query)
+        icon_img = cv2.imread(str(icon_path), cv2.IMREAD_UNCHANGED) if icon_path else None
+        at = max(0.3, float(cue.get("at_sec", 0.0)))
+        dur = float(np.clip(float(cue.get("duration_sec", 2.2)), 1.4, 3.2))
+        ready.append(
+            {
+                "at_sec": at,
+                "end_sec": at + dur,
+                "label": label or domain.split(".")[0].title(),
+                "icon_img": icon_img,
+            }
+        )
+    return ready
