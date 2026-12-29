@@ -52,17 +52,17 @@
   </div>
   <span id="cf-clip-match-count" class="text-xs text-slate-400 font-mono">Showing {{ clips|length }} clip{{ '' if clips|length == 1 else 's' }}</span>
 </div>
-<div class="grid grid-cols-1 2xl:grid-cols-2 gap-5">
+<div class="grid grid-cols-1 min-[1900px]:grid-cols-2 gap-5">
   {% for clip in clips %}
-  <div id="clip-card-{{ clip.id }}" data-clip-id="{{ clip.id }}"
+  <div id="clip-card-{{ clip.id }}" data-clip-id="{{ clip.id }}" data-clip-status="{{ clip.status }}"
        data-search="{{ (clip.title ~ ' ' ~ clip.campaign_name ~ ' #' ~ clip.id ~ ' ' ~ clip.status)|lower }}"
        class="cf-clip-card cf-card rounded-2xl border border-slate-800 bg-slate-900/85 shadow-lg overflow-hidden flex flex-col sm:flex-row">
     <div class="sm:w-56 bg-black flex items-center justify-center shrink-0">
-      <video controls playsinline preload="none" class="cf-lazy-video w-full max-h-[420px] object-contain">
+      <video controls playsinline preload="none" {% if clip.has_cover %}poster="/media/clip/{{ clip.id }}/cover"{% endif %} class="cf-lazy-video w-full max-h-[420px] object-contain">
         <source src="/media/clip/{{ clip.id }}" type="video/mp4" />
       </video>
     </div>
-    <div class="p-4 flex-1 flex flex-col justify-between gap-3">
+    <div class="p-4 flex-1 min-w-0 flex flex-col justify-between gap-3">
       <div>
         <div class="flex items-center justify-between gap-2 mb-2">
           <span class="text-xs font-semibold text-indigo-300 truncate">{{ clip.campaign_name }}</span>
@@ -75,6 +75,12 @@
           <span class="cf-video-size px-1.5 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-[11px] font-mono text-slate-300 {{ '' if (clip.file_size_mb is defined and clip.file_size_mb) else 'hidden' }}"
                 data-size-url="/media/clip/{{ clip.id }}">{% if clip.file_size_mb is defined and clip.file_size_mb %}{{ '%.1f'|format(clip.file_size_mb) }} MB{% endif %}</span>
           {% if current_view == 'uploaded' %}
+          {% set t_plat = (clip.target_platform|default('') or ('tiktok' if clip.youtube_url and 'tiktok.com' in clip.youtube_url else ''))|lower %}
+          {% if t_plat == 'tiktok' %}
+          <span class="px-1.5 py-0.5 rounded bg-cyan-950 border border-cyan-600 text-cyan-200 font-bold text-[10px]">&#9835; TikTok</span>
+          {% elif t_plat == 'youtube' %}
+          <span class="px-1.5 py-0.5 rounded bg-rose-950 border border-rose-700 text-rose-200 font-bold text-[10px]">&#9654; YouTube</span>
+          {% endif %}
           <span class="px-2 py-0.5 rounded uppercase font-bold text-[10px]
             {{ 'bg-emerald-950 border border-emerald-700 text-emerald-300' if clip.status in ('uploaded', 'submitted')
                else 'bg-rose-950 border border-rose-700 text-rose-300' if clip.status == 'failed'
@@ -88,6 +94,59 @@
           {% endif %}
           {% endif %}
         </p>
+
+        {% if current_view == 'uploaded' and clip.status == 'uploaded' and not clip.is_manual_clip %}
+        <div class="mb-2.5 rounded-xl border {{ 'border-emerald-700/60 bg-emerald-950/30' if clip.is_real_post_url else 'border-amber-600/70 bg-amber-950/35' }} p-2.5 text-[11px] space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-bold {{ 'text-emerald-300' if clip.is_real_post_url else 'text-amber-300' }}">
+              {% if clip.is_real_post_url %}&#128203; Manual CR Submit Ready{% else %}&#9888; Paste Exact TikTok Post URL to Submit{% endif %}
+            </span>
+            {% if clip.uploaded_at %}
+            <span class="cf-sub-timer font-mono text-[10px] px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-amber-300"
+                  data-uploaded-at="{{ clip.uploaded_at }}">30m window</span>
+            {% endif %}
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            {% if clip.youtube_url %}
+            <button type="button" onclick="cfCopyText('{{ clip.youtube_url|e }}', 'Post URL')"
+                    class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-semibold transition">
+              Copy Post URL
+            </button>
+            {% endif %}
+            {% if clip.campaign_url %}
+            <a href="{{ clip.campaign_url }}" target="_blank"
+               class="px-2.5 py-1 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/50 text-indigo-200 font-semibold transition">
+              Open CR Submit Page &#8599;
+            </a>
+            {% endif %}
+            <form action="/api/clips/{{ clip.id }}/mark-submitted" method="post" class="inline-flex items-center gap-1 ml-auto">
+              {% if not clip.is_real_post_url %}
+              <input name="post_url" placeholder="Paste exact post URL..." class="w-40 rounded-md bg-slate-950 border border-slate-700 px-2 py-1 text-[11px] text-white" />
+              {% endif %}
+              <button type="submit" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition">
+                Mark Submitted &#10003;
+              </button>
+            </form>
+          </div>
+        </div>
+        {% endif %}
+
+        {% if clip.compliance and clip.compliance.total > 0 %}
+        {% set comp = clip.compliance %}
+        <div class="mb-2.5 rounded-lg border {{ 'border-emerald-800/60 bg-emerald-950/25' if comp.all_ok else 'border-amber-700/70 bg-amber-950/30' }} px-2.5 py-1.5 text-[11px]">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="font-bold {{ 'text-emerald-300' if comp.all_ok else 'text-amber-300' }}">
+              {% if comp.all_ok %}&#10003;{% else %}&#9888;{% endif %} {{ comp.passed }}/{{ comp.total }} Brief Rules
+            </span>
+            {% for it in comp['items'] %}
+            <span title="{{ it.detail }}" class="px-1.5 py-0.5 rounded text-[10px] font-semibold
+              {{ 'bg-emerald-950/80 border border-emerald-700/60 text-emerald-300' if it.ok else 'bg-rose-950/90 border border-rose-600 text-rose-200' }}">
+              {% if it.ok %}&#10003;{% else %}&#10005;{% endif %} {{ it.label }}
+            </span>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
 
         {% if current_view == 'uploaded' and (clip.submission_status or clip.error_message) %}
         <div class="mb-2.5 rounded-lg px-2.5 py-1.5 text-[11px] border
@@ -184,75 +243,111 @@
             </div>
             <input name="title" value="{{ clip.title }}" required maxlength="100"
                    oninput="const c=this.previousElementSibling.querySelector('.cf-title-len'); if(c){c.textContent=this.value.length+'/100'; c.classList.toggle('text-amber-400', this.value.length>=90);}"
-                   class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white" />
+                   class="cf-input font-medium" />
           </div>
           <div>
             <div class="flex items-center justify-between mb-1">
               <label class="block text-xs text-slate-400">Description &amp; Hashtags</label>
               <button type="button" onclick="cfCopyText(this.closest('div').nextElementSibling.value, 'Description')"
-                      class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-300 transition">
+                      class="cf-btn cf-btn-sm cf-btn-secondary !min-h-[24px] !py-0.5 !px-2 !text-[11px]">
                 Copy
               </button>
             </div>
             <textarea name="description" rows="3"
-                      class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-slate-200">{{ clip.description }}</textarea>
+                      class="cf-input !text-xs leading-relaxed">{{ clip.description }}</textarea>
           </div>
-          <div>
-            <label class="block text-xs text-slate-400 mb-1">Target Channel</label>
-            <select name="channel_id" class="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-white">
-              <option value="">Auto-assign (lowest daily usage)</option>
-              {% for ch in channels %}
-              {% set ch_plat = (ch.platform if ch.platform is defined and ch.platform else 'youtube')|lower %}
-              <option value="{{ ch.id }}" {{ 'selected' if clip.channel_id == ch.id else '' }}>
-                [{{ 'TikTok' if ch_plat == 'tiktok' else 'YouTube' }}] {{ ch.slot_code }} — {{ ch.name }} ({{ ch.uploads_today }}/{{ ch.daily_limit }} today)
-              </option>
-              {% endfor %}
-            </select>
+          <div class="grid grid-cols-1 gap-2">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Target Channel</label>
+              <select name="channel_id"
+                      onchange="const wrap=this.closest('div').nextElementSibling; const opt=this.options[this.selectedIndex]; const isBoth=(opt && opt.dataset.plat==='both'); if(wrap){wrap.classList.toggle('hidden', !isBoth); const tp=wrap.querySelector('input[name=target_platform]'); if(tp){ tp.value = isBoth ? (tp.value || 'youtube') : ''; }}"
+                      class="cf-input !py-2 !text-xs">
+                <option value="" data-plat="">Auto-assign (lowest daily usage)</option>
+                {% for ch in channels %}
+                {% set ch_plat = (ch.platform if ch.platform is defined and ch.platform else 'youtube')|lower %}
+                <option value="{{ ch.id }}" data-plat="{{ ch_plat }}" {{ 'selected' if clip.channel_id == ch.id else '' }}>
+                  [{{ 'YT + TT' if ch_plat == 'both' else 'TikTok' if ch_plat == 'tiktok' else 'YouTube' }}] {{ ch.slot_code }} — {{ ch.name }} ({{ ch.uploads_today }}/{{ ch.daily_limit }} today)
+                </option>
+                {% endfor %}
+              </select>
+            </div>
+            {% set sel_ch = (channels | selectattr('id', 'equalto', clip.channel_id) | list | first) %}
+            {% set sel_is_both = (sel_ch and (sel_ch.platform|default('youtube')|lower == 'both')) %}
+            {% set camp_plats = clip.allowed_platforms or [] %}
+            {% set camp_tt_only = ('TikTok' in camp_plats) and ('YouTube' not in camp_plats) %}
+            {% set camp_yt_only = ('YouTube' in camp_plats) and ('TikTok' not in camp_plats) %}
+            {% set default_tp = 'tiktok' if camp_tt_only else 'youtube' %}
+            {% set cur_tp = (clip.target_platform|default('') or default_tp)|lower %}
+            <div class="{{ '' if sel_is_both else 'hidden' }}">
+              <label class="block text-xs text-violet-300 font-semibold mb-1">
+                Upload To
+                {% if camp_tt_only %}<span class="text-cyan-300">(TikTok-Only Campaign)</span>
+                {% elif camp_yt_only %}<span class="text-rose-300">(YouTube-Only Campaign)</span>
+                {% else %}(Separate or Both){% endif %}
+              </label>
+              <input type="hidden" name="target_platform" value="{{ cur_tp if sel_is_both else (default_tp if (camp_tt_only or camp_yt_only) else '') }}" />
+              <div class="grid grid-cols-3 gap-1.5">
+                <button type="button" data-tp="youtube" onclick="cfPickTargetPlat(this, 'youtube')"
+                        class="cf-tp-btn py-1.5 px-2 rounded-lg text-[11px] font-bold border transition {{ 'bg-rose-600 border-rose-500 text-white' if cur_tp == 'youtube' else 'bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800' }}">
+                  &#9654; YT Only
+                </button>
+                <button type="button" data-tp="tiktok" onclick="cfPickTargetPlat(this, 'tiktok')"
+                        class="cf-tp-btn py-1.5 px-2 rounded-lg text-[11px] font-bold border transition {{ 'bg-cyan-600 border-cyan-500 text-white' if cur_tp == 'tiktok' else 'bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800' }}">
+                  &#9835; TT Only
+                </button>
+                <button type="button" data-tp="both" onclick="cfPickTargetPlat(this, 'both')"
+                        class="cf-tp-btn py-1.5 px-2 rounded-lg text-[11px] font-bold border transition {{ 'bg-violet-600 border-violet-500 text-white' if cur_tp == 'both' else 'bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800' }}">
+                  &#9889; Both
+                </button>
+              </div>
+            </div>
           </div>
-          <div class="flex items-center gap-2.5 pt-2">
+          <div class="flex flex-wrap items-center gap-2 pt-2">
             {% if current_view == 'uploaded' and clip.status == 'uploading' %}
-            <span class="flex-1 py-2.5 px-4 rounded-lg bg-amber-950/70 border border-amber-600/70 text-sm font-bold text-amber-300 text-center">
+            <span class="cf-btn cf-btn-lg cf-btn-amber-soft flex-1 cursor-default">
               &#9679; Uploading right now...
             </span>
             {% elif current_view == 'uploaded' and clip.status in ('uploaded', 'submitted') %}
-            <button type="submit" class="flex-1 py-2.5 px-4 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/60 text-sm font-bold text-indigo-100 shadow-sm transition">
-              Re-Queue / Upload to Another Channel
+            <button type="submit" class="cf-btn cf-btn-indigo-soft flex-1">
+              Re-Queue / Upload Again
             </button>
             {% elif current_view == 'uploaded' and clip.status == 'approved' %}
-            <button type="submit" class="flex-1 py-2.5 px-4 rounded-lg bg-amber-600/25 hover:bg-amber-600/45 border border-amber-500/60 text-sm font-bold text-amber-200 shadow-sm transition">
+            <button type="submit" class="cf-btn cf-btn-amber-soft flex-1">
               Update Channel / Keep Queued
             </button>
             {% else %}
-            <button type="submit" class="flex-1 py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-bold text-white shadow-sm transition">
+            <button type="submit" class="cf-btn cf-btn-lg cf-btn-success flex-1">
               {{ 'Retry Upload' if current_view == 'uploaded' and clip.status == 'failed' else 'Approve & Queue Upload' }}
             </button>
             {% endif %}
-            {% if current_view == 'uploaded' and clip.youtube_url and clip.status != 'submitted' %}
+            {% if current_view == 'uploaded' and clip.youtube_url and clip.status != 'submitted' and not clip.is_manual_clip %}
             <button type="submit" formaction="/api/clips/{{ clip.id }}/retry-submit"
-                    class="py-2.5 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-bold text-white whitespace-nowrap transition">
+                    class="cf-btn cf-btn-primary">
               Retry CR Submit
             </button>
             {% endif %}
           </div>
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid grid-cols-3 gap-2 pt-0.5">
             <button type="submit" formaction="/api/clips/{{ clip.id }}/save"
-                    class="py-2 px-3 rounded-lg bg-sky-600/25 hover:bg-sky-600/45 border border-sky-500/50 text-sm font-semibold text-sky-200 whitespace-nowrap transition">
-              {{ 'Update Saved' if current_view == 'saved' else 'Save for Later' }}
+                    class="cf-btn cf-btn-sm cf-btn-sky">
+              {{ 'Update' if current_view == 'saved' else 'Save' }}
             </button>
             <a href="/media/clip/{{ clip.id }}?download=1"
-               class="py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-semibold text-slate-200 text-center whitespace-nowrap transition">
-              Download MP4
+               class="cf-btn cf-btn-sm cf-btn-secondary">
+              Download
             </a>
+            <button type="button"
+                    onclick="document.getElementById('reject-form-{{ clip.id }}')?.requestSubmit()"
+                    class="cf-btn cf-btn-sm cf-btn-danger">
+              Reject
+            </button>
           </div>
         </form>
       </div>
-      <form action="/api/clips/{{ clip.id }}/reject" method="post"
-            data-confirm="Move Clip #{{ clip.id }} to rejected? (You can still keep the rendered file on disk.)"
+      <form id="reject-form-{{ clip.id }}" action="/api/clips/{{ clip.id }}/reject" method="post" class="hidden"
+            data-confirm="Move Clip #{{ clip.id }} to rejected? (Your rendered MP4 file stays safely on disk.)"
             data-confirm-title="Reject Clip #{{ clip.id }}?"
             data-confirm-btn="Reject Clip">
-        <button type="submit" class="w-full py-2 px-4 rounded-lg bg-rose-950/60 hover:bg-rose-900 border border-rose-800 text-sm font-semibold text-rose-200 transition">
-          Reject Clip
-        </button>
       </form>
     </div>
   </div>
@@ -311,6 +406,29 @@
 </div>
 
 <script>
+  function cfPickTargetPlat(btn, val) {
+    const wrap = btn.closest('div').parentElement;
+    const inp = wrap?.querySelector('input[name="target_platform"]');
+    if (inp) inp.value = val;
+    wrap?.querySelectorAll('.cf-tp-btn').forEach((b) => {
+      const p = b.getAttribute('data-tp');
+      const active = p === val;
+      if (p === 'youtube') {
+        b.className = active
+          ? 'cf-tp-btn py-1.5 px-2 rounded-lg text-[11px] font-bold border transition bg-rose-600 border-rose-500 text-white'
+          : 'cf-tp-btn py-1.5 px-2 rounded-lg text-[11px] font-bold border transition bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800';
+      } else if (p === 'tiktok') {
+        b.className = active
+          ? 'cf-tp-btn py-1.5 px-2 rounded-lg text-[11px] font-bold border transition bg-cyan-600 border-cyan-500 text-white'
+          : 'cf-tp-btn py-1.5 px-2 rounded-lg text-[11px] font-bold border transition bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800';
+      } else {
+        b.className = active
+          ? 'cf-tp-btn py-1.5 px-2 rounded-lg text-[11px] font-bold border transition bg-violet-600 border-violet-500 text-white'
+          : 'cf-tp-btn py-1.5 px-2 rounded-lg text-[11px] font-bold border transition bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800';
+      }
+    });
+  }
+
   function cfFilterClips() {
     const q = (document.getElementById('cf-clip-search')?.value || '').trim().toLowerCase();
     let shown = 0;
@@ -609,6 +727,51 @@
 
     renderPeakClocks();
     setInterval(renderPeakClocks, 1000);
+    // Live 30-minute manual submission window countdown for uploaded clips
+    function updateSubmitTimers() {
+      const nowMs = Date.now();
+      document.querySelectorAll('.cf-sub-timer[data-uploaded-at]').forEach((el) => {
+        const raw = el.getAttribute('data-uploaded-at');
+        if (!raw) return;
+        const ts = Date.parse(raw);
+        if (Number.isNaN(ts)) return;
+        const leftSec = Math.floor(30 * 60 - (nowMs - ts) / 1000);
+        if (leftSec <= 0) {
+          el.textContent = '30m window passed';
+        } else {
+          const m = Math.floor(leftSec / 60);
+          const s = leftSec % 60;
+          el.textContent = `${m}m ${String(s).padStart(2, '0')}s left to submit`;
+        }
+      });
+    }
+    updateSubmitTimers();
+    setInterval(updateSubmitTimers, 1000);
+
+    // Auto-refresh Approved List once an in-progress upload finishes (avoids stale "UPLOADING" cards)
+    const hasActiveUploadCard = !!document.querySelector('.cf-clip-card[data-clip-status="uploading"], .cf-clip-card[data-clip-status="approved"]');
+    if (hasActiveUploadCard) {
+      let lastTask = null;
+      setInterval(async () => {
+        try {
+          // Do not reload while user is typing or actively playing a video
+          const tag = (document.activeElement?.tagName || '').toLowerCase();
+          if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+          const anyPlaying = Array.from(document.querySelectorAll('video')).some((v) => !v.paused && !v.ended);
+          if (anyPlaying) return;
+          const r = await fetch('/api/health', { cache: 'no-store' });
+          if (!r.ok) return;
+          const data = await r.json();
+          const task = String(data?.upload_worker?.current_task || '');
+          const isStillUploading = task.toLowerCase().startsWith('uploading clip');
+          const hadUploadingCard = !!document.querySelector('.cf-clip-card[data-clip-status="uploading"]');
+          if ((hadUploadingCard && !isStillUploading) || (lastTask && lastTask.toLowerCase().startsWith('uploading clip') && !isStillUploading)) {
+            window.location.reload();
+          }
+          lastTask = task;
+        } catch (e) {}
+      }, 4500);
+    }
   })();
 </script>
 {% endblock %}

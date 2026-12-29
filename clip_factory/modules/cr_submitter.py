@@ -108,9 +108,25 @@ async def submit_clip_to_content_rewards(
                 await open_btn.click()
                 await page.wait_for_timeout(2000)
 
-            # 3. Fill YouTube link input (broad fallback for modal text inputs)
+            # 2b. If modal asks to select platform (YouTube vs TikTok), click the matching platform tab/button
+            is_tiktok_url = "tiktok.com" in (youtube_url or "").lower()
+            plat_choice = "TikTok" if is_tiktok_url else "YouTube"
+            try:
+                plat_btn = page.locator(
+                    f"[role='dialog'] button:has-text('{plat_choice}'), "
+                    f"[role='dialog'] [role='tab']:has-text('{plat_choice}'), "
+                    f"[role='dialog'] label:has-text('{plat_choice}')"
+                ).first
+                if await plat_btn.is_visible(timeout=1500):
+                    await plat_btn.click()
+                    await page.wait_for_timeout(500)
+            except Exception:
+                pass
+
+            # 3. Fill YouTube Shorts or TikTok link input (broad fallback for modal text inputs)
             url_input = page.locator(
                 "input[type='url'], "
+                "input[placeholder*='tiktok' i], "
                 "input[placeholder*='youtube' i], "
                 "input[placeholder*='shorts' i], "
                 "input[placeholder*='link' i], "
@@ -121,17 +137,18 @@ async def submit_clip_to_content_rewards(
             ).first
             await url_input.wait_for(state="visible", timeout=15_000)
             await url_input.fill(youtube_url)
-            await page.wait_for_timeout(800)
+            await page.wait_for_timeout(1200)
 
-            # 4. Click final confirm/submit button
+            # 4. Click final enabled confirm/submit button inside the dialog (or page)
             confirm_btn = page.locator(
-                "[role='dialog'] button[type='submit'], "
-                "[role='dialog'] button:has-text('Submit'), "
-                "button[type='submit'], "
-                "button:has-text('Submit Clip'), "
-                "button:has-text('Submit Video'), "
-                "button:has-text('Confirm')"
+                "[role='dialog'] button[type='submit']:not([disabled]), "
+                "[role='dialog'] button:has-text('Submit'):not([disabled]), "
+                "[role='dialog'] button:has-text('Confirm'):not([disabled]), "
+                "button[type='submit']:not([disabled]), "
+                "button:has-text('Submit Clip'):not([disabled]), "
+                "button:has-text('Submit Video'):not([disabled])"
             ).last
+            await confirm_btn.wait_for(state="visible", timeout=12_000)
             await confirm_btn.click(timeout=15_000)
             await page.wait_for_timeout(3000)
 

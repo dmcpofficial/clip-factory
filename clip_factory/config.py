@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     # API & AI
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
+    pexels_api_key: str = ""  # Optional free Pexels API key for moving stock video B-roll
 
     # Server
     app_host: str = "127.0.0.1"
@@ -60,6 +61,7 @@ class Settings(BaseSettings):
     upload_delay_max_minutes: int = 30
     max_shorts_per_channel_per_day: int = 2
     cr_submit_deadline_minutes: int = 30
+    auto_submit_to_cr: bool = False  # False = Manual submit assist (safer, avoids submitting wrong URLs)
 
     # Paths
     @property

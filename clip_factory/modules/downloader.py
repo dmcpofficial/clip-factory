@@ -13,11 +13,177 @@ import yt_dlp
 from config import settings
 
 
-VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm", ".m4v"}
+VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm", ".m4v", ".avi"}
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+LOGO_KEYWORDS = ("logo", "watermark", "brand", "wm", "overlay", "badge", "icon", "bug", "stamp", "transparent", "mark")
+
+
+def _brand_assets_dir(campaign_id: int) -> Path:
+    return settings.raw_videos_dir / f"brand_camp_{int(campaign_id)}"
+
+
+def find_campaign_folder_assets(
+    source_video_path: str | Path | None = None,
+    campaign_id: int | None = None,
+) -> dict[str, Any]:
+    """
+    Locate any campaign logos/watermarks (logos/) and photos (photos/) downloaded alongside a source video
+    (e.g. Google Drive/Dropbox Content Vault) OR inside the dedicated campaign brand assets folder.
+    """
+    result: dict[str, Any] = {"logo_path": None, "logo_paths": [], "photo_paths": []}
+    search_roots: list[Path] = []
+    if source_video_path:
+        try:
+            parent = Path(source_video_path).parent
+            if parent.is_dir():
+                search_roots.append(parent)
+        except Exception:
+            pass
+    if campaign_id is not None:
+        bdir = _brand_assets_dir(campaign_id)
+        if bdir.is_dir() and bdir not in search_roots:
+            search_roots.append(bdir)
+
+    seen_logos: list[Path] = []
+    seen_photos: list[Path] = []
+    for root in search_roots:
+        try:
+            logos_dir = root / "logos"
+            if logos_dir.is_dir():
+                for p in sorted(
+                    [x for x in logos_dir.iterdir() if x.is_file() and x.suffix.lower() in IMAGE_EXTENSIONS and x.stat().st_size > 500],
+                    key=lambda x: (0 if x.suffix.lower() == ".png" else 1, x.name.lower()),
+                ):
+                    if p not in seen_logos:
+                        seen_logos.append(p)
+            photos_dir = root / "photos"
+            if photos_dir.is_dir():
+                for p in sorted(
+                    [x for x in photos_dir.iterdir() if x.is_file() and x.suffix.lower() in IMAGE_EXTENSIONS and x.stat().st_size > 1000],
+                    key=lambda x: x.name.lower(),
+                ):
+                    if p not in seen_photos:
+                        seen_photos.append(p)
+        except Exception:
+            pass
+
+    if seen_logos:
+        result["logo_path"] = str(seen_logos[0])
+        result["logo_paths"] = [str(p) for p in seen_logos[:6]]
+    if seen_photos:
+        result["photo_paths"] = [str(p) for p in seen_photos[:8]]
+    return result
+
+
+def download_brand_assets(urls: list[str], campaign_id: int) -> dict[str, Any]:
+    """
+    Download logos, watermarks, and brand photos from Google Drive folders/files, Dropbox links,
+    or direct image URLs into storage/raw_videos/brand_camp_<campaign_id>/{logos,photos}/.
+    """
+    settings.ensure_directories()
+    root = _brand_assets_dir(campaign_id)
+    logos_dir = root / "logos"
+    photos_dir = root / "photos"
+    logos_dir.mkdir(parents=True, exist_ok=True)
+    photos_dir.mkdir(parents=True, exist_ok=True)
+
+    for raw_url in urls or []:
+        url = (raw_url or "").strip()
+        if not url.startswith(("http://", "https://")):
+            continue
+        ul = url.lower()
+        try:
+            if "drive.google.com" in ul and "/folders/" in ul:
+                entries = gdown.download_folder(
+                    url=url,
+                    output=str(root),
+                    skip_download=True,
+                    quiet=True,
+                    use_cookies=False,
+                )
+                img_entries = [
+                    e for e in (entries or [])
+                    if Path(str(getattr(e, "path", "") or getattr(e, "local_path", ""))).suffix.lower() in IMAGE_EXTENSIONS
+                ]
+                has_videos = any(
+                    Path(str(getattr(e, "path", "") or getattr(e, "local_path", ""))).suffix.lower() in VIDEO_EXTENSIONS
+                    for e in (entries or [])
+                )
+                for ie in img_entries[:10]:
+                    ie_id = str(getattr(ie, "id", "") or "").strip()
+                    ie_rel = str(getattr(ie, "path", "") or getattr(ie, "local_path", ""))
+                    ie_p = Path(ie_rel)
+                    if not ie_id:
+                        continue
+                    is_logo = any(k in ie_rel.lower() for k in LOGO_KEYWORDS) or (
+                        not has_videos and ie_p.suffix.lower() in (".png", ".webp")
+                    )
+                    dest_dir = logos_dir if is_logo else photos_dir
+                    dest = dest_dir / (_sanitize_filename(ie_p.stem) + ie_p.suffix.lower())
+                    if not dest.exists():
+                        gdown.download(id=ie_id, output=str(dest), quiet=True, resume=True)
+            elif "drive.google.com" in ul:
+                m_id = re.search(r"/file/d/([A-Za-z0-9_-]{10,})", url) or re.search(r"[?&]id=([A-Za-z0-9_-]{10,})", url)
+                if m_id:
+                    dest = logos_dir / f"logo_{m_id.group(1)}.png"
+                    if not dest.exists():
+                        gdown.download(id=m_id.group(1), output=str(dest), quiet=True, resume=True)
+            elif "dropbox.com" in ul:
+                import zipfile
+                import httpx
+
+                dl_url = re.sub(r"([?&])dl=0\b", r"\1dl=1", url)
+                if "dl=1" not in dl_url:
+                    dl_url = f"{dl_url}{'&' if '?' in dl_url else '?'}dl=1"
+                tmp = root / "brand_dropbox.bin"
+                with httpx.Client(timeout=60.0, follow_redirects=True) as client:
+                    resp = client.get(dl_url)
+                    resp.raise_for_status()
+                    tmp.write_bytes(resp.content)
+                if zipfile.is_zipfile(tmp):
+                    extract_dir = root / "_extracted"
+                    with zipfile.ZipFile(tmp, "r") as zf:
+                        zf.extractall(extract_dir)
+                    tmp.unlink(missing_ok=True)
+                    for img in extract_dir.rglob("*"):
+                        if img.is_file() and img.suffix.lower() in IMAGE_EXTENSIONS and img.stat().st_size > 500:
+                            is_logo = any(k in str(img).lower() for k in LOGO_KEYWORDS) or img.suffix.lower() == ".png"
+                            dest_dir = logos_dir if is_logo else photos_dir
+                            dest = dest_dir / (_sanitize_filename(img.stem) + img.suffix.lower())
+                            if not dest.exists():
+                                shutil.copy2(img, dest)
+                    shutil.rmtree(extract_dir, ignore_errors=True)
+                else:
+                    dest = logos_dir / "dropbox_logo.png"
+                    tmp.replace(dest)
+            elif re.search(r"\.(png|webp|jpg|jpeg)(\?|$)", ul):
+                import httpx
+
+                ext = "." + re.search(r"\.(png|webp|jpg|jpeg)(\?|$)", ul).group(1).lower()
+                fname = _sanitize_filename(Path(url.split("?")[0]).stem) + ext
+                dest = logos_dir / fname
+                if not dest.exists():
+                    with httpx.Client(timeout=30.0, follow_redirects=True) as client:
+                        resp = client.get(url, headers={"User-Agent": "Mozilla/5.0 ClipFactory/1.0"})
+                        resp.raise_for_status()
+                        dest.write_bytes(resp.content)
+        except Exception:
+            continue
+
+    return find_campaign_folder_assets(None, campaign_id=campaign_id)
 
 
 class DownloadPausedError(Exception):
     """Raised when an active download is paused/aborted by the user."""
+
+
+class BrandAssetsOnlyError(Exception):
+    """Raised when a queued Drive/Dropbox link contains only logos/photos (0 videos) and was auto-saved as brand assets."""
+
+    def __init__(self, message: str, logo_count: int = 0, photo_count: int = 0) -> None:
+        super().__init__(message)
+        self.logo_count = logo_count
+        self.photo_count = photo_count
 
 
 def probe_video_metadata(video_path: Path) -> dict[str, Any]:
@@ -128,6 +294,7 @@ def download_source_media(
     source_video_id: int,
     should_abort: Callable[[], bool] | None = None,
     on_progress: Callable[[float, str], None] | None = None,
+    campaign_id: int | None = None,
 ) -> dict[str, Any]:
     """Download a source video into an ID-named folder (or reuse if already downloaded)."""
     settings.ensure_directories()
@@ -157,12 +324,16 @@ def download_source_media(
     if "drive.google.com" in url.lower():
         if on_progress:
             on_progress(1.0, "Connecting to Google Drive...")
-        downloaded_path = _download_gdrive(url, target_dir, should_abort=should_abort, on_progress=on_progress)
+        downloaded_path = _download_gdrive(
+            url, target_dir, should_abort=should_abort, on_progress=on_progress, campaign_id=campaign_id
+        )
         title = downloaded_path.stem
     elif "dropbox.com" in url.lower():
         if on_progress:
             on_progress(1.0, "Connecting to Dropbox...")
-        downloaded_path = _download_dropbox(url, target_dir, should_abort=should_abort, on_progress=on_progress)
+        downloaded_path = _download_dropbox(
+            url, target_dir, should_abort=should_abort, on_progress=on_progress, campaign_id=campaign_id
+        )
         title = downloaded_path.stem
     else:
         downloaded_path, title = _download_ytdlp(
@@ -188,27 +359,106 @@ def _download_gdrive(
     target_dir: Path,
     should_abort: Callable[[], bool] | None = None,
     on_progress: Callable[[float, str], None] | None = None,
+    campaign_id: int | None = None,
 ) -> Path:
+    file_id: str | None = None
+    preferred_name: str | None = None
+
     if "/folders/" in url:
-        files = gdown.download_folder(
+        if on_progress:
+            on_progress(1.0, "Scanning Google Drive folder & subfolders...")
+        # gdown 7.x removed remaining_ok; use skip_download=True to list nested subfolders first
+        # and download ONLY the video file with live progress + Pause/Cancel support!
+        entries = gdown.download_folder(
             url=url,
             output=str(target_dir),
-            quiet=False,
+            skip_download=True,
+            quiet=True,
             use_cookies=False,
-            remaining_ok=True,
         )
-        candidates = [Path(f) for f in (files or []) if Path(f).suffix.lower() in VIDEO_EXTENSIONS]
-        if not candidates:
-            candidates = [p for p in target_dir.rglob("*") if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS]
-        if not candidates:
-            raise FileNotFoundError(f"No video files found in Google Drive folder: {url}")
-        return max(candidates, key=lambda p: p.stat().st_size)
+        video_entries = [
+            e for e in (entries or [])
+            if Path(str(getattr(e, "path", "") or getattr(e, "local_path", ""))).suffix.lower() in VIDEO_EXTENSIONS
+        ]
+        image_entries = [
+            e for e in (entries or [])
+            if Path(str(getattr(e, "path", "") or getattr(e, "local_path", ""))).suffix.lower() in IMAGE_EXTENSIONS
+        ]
+        if not video_entries:
+            if image_entries and campaign_id is not None:
+                if on_progress:
+                    on_progress(50.0, f"Detected {len(image_entries)} logo/image file(s) (0 videos) — saving as Brand Assets...")
+                saved = download_brand_assets([url], campaign_id=campaign_id)
+                n_logos = len(saved.get("logo_paths") or [])
+                n_photos = len(saved.get("photo_paths") or [])
+                raise BrandAssetsOnlyError(
+                    f"Auto-routed logo/image Drive folder to Brand Assets ({n_logos} logo(s), {n_photos} photo(s)).",
+                    logo_count=n_logos,
+                    photo_count=n_photos,
+                )
+            raise FileNotFoundError(f"No video files found inside Google Drive folder (checked all subfolders): {url}")
 
-    # Extract canonical Drive file ID (works cleanly with gdown 7.x which removed fuzzy=True)
-    m_id = re.search(r"/file/d/([A-Za-z0-9_-]{10,})", url) or re.search(r"[?&]id=([A-Za-z0-9_-]{10,})", url)
-    file_id = m_id.group(1) if m_id else None
+        # Prefer full/raw/video/episode subfolders over sample/example folders if multiple videos exist
+        def _rank_entry(e) -> tuple[int, int]:
+            rel = str(getattr(e, "path", "")).lower()
+            is_sample = any(k in rel for k in ("sample", "example", "demo"))
+            is_full = any(k in rel for k in ("full", "raw", "episode", "footage", "video", "main"))
+            return (0 if is_sample else 1, 1 if is_full else 0)
 
-    output_path = target_dir / f"{file_id or 'gdrive_source'}.mp4"
+        video_entries.sort(key=_rank_entry, reverse=True)
+        chosen = video_entries[0]
+        file_id = str(getattr(chosen, "id", "") or "").strip() or None
+        rel_path = Path(str(getattr(chosen, "path", "") or "gdrive_video.mp4"))
+        preferred_name = _sanitize_filename(rel_path.stem) + rel_path.suffix.lower()
+
+        # Also download any brand logos (logos/) and campaign photos (photos/) from the Drive folder!
+        image_entries = [
+            e for e in (entries or [])
+            if Path(str(getattr(e, "path", "") or getattr(e, "local_path", ""))).suffix.lower() in IMAGE_EXTENSIONS
+        ]
+        if image_entries:
+            logos_dir = target_dir / "logos"
+            photos_dir = target_dir / "photos"
+            logo_count = 0
+            photo_count = 0
+            for ie in image_entries:
+                if should_abort and should_abort():
+                    raise DownloadPausedError("Google Drive asset download paused by user")
+                ie_id = str(getattr(ie, "id", "") or "").strip()
+                ie_rel = str(getattr(ie, "path", "") or getattr(ie, "local_path", ""))
+                ie_p = Path(ie_rel)
+                if not ie_id:
+                    continue
+                is_logo = any(k in ie_rel.lower() for k in LOGO_KEYWORDS)
+                if is_logo and logo_count < 3:
+                    logos_dir.mkdir(parents=True, exist_ok=True)
+                    dest = logos_dir / (_sanitize_filename(ie_p.stem) + ie_p.suffix.lower())
+                    if not dest.exists():
+                        try:
+                            gdown.download(id=ie_id, output=str(dest), quiet=True, resume=True)
+                        except Exception:
+                            pass
+                    if dest.exists():
+                        logo_count += 1
+                elif not is_logo and photo_count < 6:
+                    photos_dir.mkdir(parents=True, exist_ok=True)
+                    dest = photos_dir / (_sanitize_filename(ie_p.stem) + ie_p.suffix.lower())
+                    if not dest.exists():
+                        try:
+                            gdown.download(id=ie_id, output=str(dest), quiet=True, resume=True)
+                        except Exception:
+                            pass
+                    if dest.exists():
+                        photo_count += 1
+
+        if on_progress:
+            on_progress(3.0, f"Found {rel_path.name} in Drive folder — starting download...")
+    else:
+        # Extract canonical Drive file ID (works cleanly with gdown 7.x which removed fuzzy=True)
+        m_id = re.search(r"/file/d/([A-Za-z0-9_-]{10,})", url) or re.search(r"[?&]id=([A-Za-z0-9_-]{10,})", url)
+        file_id = m_id.group(1) if m_id else None
+
+    output_path = target_dir / (preferred_name or f"{file_id or 'gdrive_source'}.mp4")
     cancel_evt = None
     if should_abort:
         import threading
@@ -252,6 +502,7 @@ def _download_dropbox(
     target_dir: Path,
     should_abort: Callable[[], bool] | None = None,
     on_progress: Callable[[float, str], None] | None = None,
+    campaign_id: int | None = None,
 ) -> Path:
     """Download a Dropbox shared file or folder (?dl=1), auto-extracting ZIP folders."""
     import zipfile
@@ -289,8 +540,44 @@ def _download_dropbox(
         with zipfile.ZipFile(temp_file, "r") as zf:
             zf.extractall(target_dir)
         temp_file.unlink(missing_ok=True)
+        # Also organize any logos/watermarks/photos extracted from the Dropbox vault
+        logos_dir = target_dir / "logos"
+        photos_dir = target_dir / "photos"
+        for img in target_dir.rglob("*"):
+            if img.is_file() and img.suffix.lower() in IMAGE_EXTENSIONS and img.stat().st_size > 500:
+                if img.parent in (logos_dir, photos_dir):
+                    continue
+                is_logo = any(k in str(img).lower() for k in LOGO_KEYWORDS)
+                dest_dir = logos_dir if is_logo else photos_dir
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                dest = dest_dir / (_sanitize_filename(img.stem) + img.suffix.lower())
+                if not dest.exists():
+                    try:
+                        shutil.copy2(img, dest)
+                    except Exception:
+                        pass
         candidates = [p for p in target_dir.rglob("*") if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS]
         if not candidates:
+            extracted_imgs = [p for p in target_dir.rglob("*") if p.is_file() and p.suffix.lower() in IMAGE_EXTENSIONS]
+            if extracted_imgs and campaign_id is not None:
+                broot = _brand_assets_dir(campaign_id)
+                (broot / "logos").mkdir(parents=True, exist_ok=True)
+                (broot / "photos").mkdir(parents=True, exist_ok=True)
+                n_l, n_p = 0, 0
+                for img in extracted_imgs[:12]:
+                    is_l = any(k in str(img).lower() for k in LOGO_KEYWORDS) or img.suffix.lower() == ".png"
+                    dest = (broot / ("logos" if is_l else "photos")) / (_sanitize_filename(img.stem) + img.suffix.lower())
+                    if not dest.exists():
+                        shutil.copy2(img, dest)
+                    if is_l:
+                        n_l += 1
+                    else:
+                        n_p += 1
+                raise BrandAssetsOnlyError(
+                    f"Auto-routed logo/image Dropbox folder to Brand Assets ({n_l} logo(s), {n_p} photo(s)).",
+                    logo_count=n_l,
+                    photo_count=n_p,
+                )
             raise FileNotFoundError(f"No video files found inside Dropbox folder: {url}")
         return max(candidates, key=lambda p: p.stat().st_size)
 

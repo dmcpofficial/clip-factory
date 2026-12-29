@@ -98,74 +98,85 @@ async def _check_browser_ip_country(context) -> dict[str, Any]:
             pass
 
 
-async def _try_auto_enable_urban_vpn(context, popup_url: str):
-    """
-    Open Urban VPN's extension popup in a helper tab and automatically:
-      1. Dismiss any consent/agree screen if shown.
-      2. If left ON from a previous session (.play-button--playing), toggle OFF first to clear stale proxy auth.
-      3. Select "United States" via .location-selector-input__native -> .location-view:has-text('United States').
-      4. Click .play-button to connect if not already connecting/playing.
-    Uses exact Urban VPN 5.x DOM classes for 100% reliable hands-free auto-connect.
-    """
-    vpn_page = await context.new_page()
-    try:
-        await vpn_page.goto(popup_url, wait_until="domcontentloaded", timeout=15_000)
-        await vpn_page.wait_for_timeout(2000)
-
-        # 1. Accept consent / agree screen if first launch or reminder shown
-        for sel in (
-            "button:has-text('Agree & Continue')",
-            "button:has-text('Agree')",
-            "button:has-text('Accept')",
-            "button:has-text('Continue')",
-            "button:has-text('Got it')",
-        ):
-            try:
-                btn = vpn_page.locator(sel).first
-                if await btn.is_visible(timeout=700):
-                    await btn.click()
-                    await vpn_page.wait_for_timeout(1000)
-            except Exception:
-                pass
-
-        # 2. If Urban VPN was left ON from a previous session, disconnect first to avoid stale proxy Sign-In popup
-        play_btn = vpn_page.locator(".play-button").first
+async def _click_urban_vpn_connect_once(vpn_page, *, force_reconnect: bool = False) -> None:
+    """Single clean pass on Urban VPN popup: dismiss consent -> select United States -> click .play-button."""
+    # 1. Dismiss consent / agree screen if present
+    for sel in (
+        "button:has-text('Agree & Continue')",
+        "button:has-text('Agree and Continue')",
+        "button:has-text('Accept & Continue')",
+        "button:has-text('Agree')",
+        "button:has-text('Accept')",
+        "button:has-text('Continue')",
+        "button:has-text('Got it')",
+    ):
         try:
-            if await vpn_page.locator(".play-button--playing").first.is_visible(timeout=1200):
+            btn = vpn_page.locator(sel).first
+            if await btn.is_visible(timeout=400):
+                await btn.click()
+                await vpn_page.wait_for_timeout(800)
+        except Exception:
+            pass
+
+    play_btn = vpn_page.locator(".play-button").first
+    if not await play_btn.is_visible(timeout=1200):
+        return
+
+    # 2. Optional stale-session reset on very first open if Urban VPN was left ON from prior session
+    if force_reconnect:
+        try:
+            if await vpn_page.locator(".play-button--playing").first.is_visible(timeout=600):
                 await play_btn.click()
                 await vpn_page.wait_for_timeout(1800)
         except Exception:
             pass
 
-        # 3. Select "United States" via Urban VPN's exact location selector
-        try:
-            loc_input = vpn_page.locator(".location-selector-input__native, .location-selector input").first
-            if await loc_input.is_visible(timeout=2000):
-                cur_val = (await loc_input.input_value() or "").lower()
-                if "united states" not in cur_val and "usa" not in cur_val:
-                    await loc_input.click()
-                    await vpn_page.wait_for_timeout(400)
-                    await loc_input.fill("United States")
-                    await vpn_page.wait_for_timeout(800)
-                    us_opt = vpn_page.locator(
-                        ".location-view:has-text('United States'), .location-view__name:has-text('United States')"
-                    ).first
-                    if await us_opt.is_visible(timeout=2000):
-                        await us_opt.click()
-                        await vpn_page.wait_for_timeout(1500)
-        except Exception:
-            pass
+    # 3. Select "United States" via Urban VPN's exact location selector if not already selected
+    try:
+        loc_input = vpn_page.locator(".location-selector-input__native, .location-selector input").first
+        if await loc_input.is_visible(timeout=1200):
+            cur_val = (await loc_input.input_value() or "").lower()
+            if "united states" not in cur_val and "usa" not in cur_val:
+                await loc_input.click()
+                await vpn_page.wait_for_timeout(350)
+                await loc_input.fill("United States")
+                await vpn_page.wait_for_timeout(700)
+                us_opt = vpn_page.locator(
+                    ".location-view:has-text('United States'), .location-view__name:has-text('United States')"
+                ).first
+                if await us_opt.is_visible(timeout=1500):
+                    await us_opt.click()
+                    await vpn_page.wait_for_timeout(1200)
+    except Exception:
+        pass
 
-        # 4. Click .play-button if selecting location didn't already start connecting/playing
+    # 4. Click .play-button if not already playing or loading
+    try:
+        is_busy = await vpn_page.locator(".play-button--playing, .play-button--loading, .timer--active").first.is_visible(timeout=500)
+        if not is_busy and await play_btn.is_visible(timeout=1000):
+            await play_btn.click()
+            await vpn_page.wait_for_timeout(1200)
+    except Exception:
+        pass
+
+
+async def _try_auto_enable_urban_vpn(context, popup_url: str):
+    """
+    Open Urban VPN's extension popup in a helper tab, wait up to 12s for its 4.5MB Vue UI
+    (.play-button) to mount, then select United States and click Connect.
+    """
+    vpn_page = await context.new_page()
+    try:
+        await vpn_page.goto(popup_url, wait_until="domcontentloaded", timeout=15_000)
+        # Wait up to 12s for Urban VPN's Vue app (.play-button or consent button) to finish mounting
         try:
-            is_connecting_or_on = (
-                await vpn_page.locator(".play-button--playing, .play-button--loading, .timer--active").first.is_visible(timeout=800)
+            await vpn_page.locator(".play-button, button:has-text('Agree'), button:has-text('Accept')").first.wait_for(
+                state="visible", timeout=12_000
             )
-            if not is_connecting_or_on and await play_btn.is_visible(timeout=1500):
-                await play_btn.click()
-                await vpn_page.wait_for_timeout(1500)
         except Exception:
             pass
+        await vpn_page.wait_for_timeout(600)
+        await _click_urban_vpn_connect_once(vpn_page, force_reconnect=True)
     except Exception:
         pass
     return vpn_page
@@ -229,26 +240,37 @@ async def _ensure_us_vpn_before_tiktok(
     *,
     interactive: bool = False,
     max_wait_sec: int = 90,
+    has_proxy: bool = False,
 ) -> dict[str, Any]:
     """
-    Clean 3-step Urban VPN startup before loading TikTok Studio (prevents stale proxy sign-in popups):
+    Clean 3-step Urban VPN startup before loading TikTok Studio (enforced for EVERY TikTok channel):
       1. Keep the main tab on an empty `about:blank` (ZERO external web requests before VPN is ready).
       2. Open the Urban VPN extension tab (`chrome-extension://.../popup/index.html`) directly and
          auto-select United States + Connect (or let the user toggle it ON and close the VPN tab).
-      3. Once Urban VPN shows Connected (or the user closes the VPN tab after turning it ON),
+      3. Once Urban VPN shows Connected (and >= 10s settle) or the user closes the VPN tab,
          return so the caller immediately opens `https://www.tiktok.com/tiktokstudio/upload`.
     """
-    # Step 1: Ensure main tab stays empty (about:blank) — no network requests yet
+    # Step 1: Show the localhost-only /tiktok-launch waiting screen on Tab 1
+    # (ZERO external network requests before VPN is ready, plus "Open TikTok Studio Now" fallback button)
+    launch_url = f"http://{settings.app_host}:{settings.app_port}/tiktok-launch"
     try:
-        if page.url != "about:blank":
-            await page.goto("about:blank")
+        await page.goto(launch_url, wait_until="domcontentloaded", timeout=10_000)
     except Exception:
-        pass
+        try:
+            if page.url != "about:blank":
+                await page.goto("about:blank")
+        except Exception:
+            pass
 
     popup_url = _find_urban_vpn_popup_url(profile_dir)
     if not popup_url:
-        # No Urban VPN extension in this profile (e.g. user is using a channel proxy_url or Windows VPN)
-        return {"ok": True, "via": "no_urban_vpn_extension"}
+        if has_proxy:
+            # Dedicated US Proxy URL is configured on this channel
+            return {"ok": True, "via": "channel_proxy"}
+        raise RuntimeError(
+            f"Urban VPN extension is NOT installed in profile '{profile_dir.name}' (and no US Proxy URL is set). "
+            "Blocked TikTok upload for safety — click 'Open TikTok Login' on Channels to install Urban VPN (United States) first."
+        )
 
     # Step 2: Launch Urban VPN extension directly and attempt auto-connect to United States
     vpn_page = await _try_auto_enable_urban_vpn(context, popup_url)
@@ -257,11 +279,17 @@ async def _ensure_us_vpn_before_tiktok(
     # (unless the user manually turns it ON and closes the VPN tab to proceed immediately!)
     min_vpn_startup_sec = 10.0
     elapsed = 0.0
+    last_retry_at = 0.0
     connected = False
     user_closed_vpn_tab = False
     while interactive or elapsed < max_wait_sec:
         if page.is_closed():
             raise RuntimeError("TikTok browser closed before Urban VPN finished connecting.")
+        if "tiktok.com" in (page.url or "").lower():
+            # User clicked "Open TikTok Studio Now" on /tiktok-launch -> proceed immediately!
+            connected = True
+            user_closed_vpn_tab = True
+            break
         if vpn_page.is_closed():
             # User finished turning Urban VPN ON and closed the extension tab -> go to TikTok right away!
             connected = True
@@ -270,6 +298,10 @@ async def _ensure_us_vpn_before_tiktok(
         if elapsed >= min_vpn_startup_sec and await _is_urban_vpn_connected_in_popup(vpn_page):
             connected = True
             break
+        # If Urban VPN hasn't started connecting yet (e.g. slow Vue mount or consent screen), retry clicking Connect every ~4s
+        if (elapsed - last_retry_at) >= 4.0 and not await _is_urban_vpn_connected_in_popup(vpn_page):
+            last_retry_at = elapsed
+            await _click_urban_vpn_connect_once(vpn_page, force_reconnect=False)
         await page.wait_for_timeout(1200)
         elapsed += 1.2
 
@@ -369,9 +401,14 @@ async def upload_short_to_tiktok(
         await _apply_us_stealth_init_script(context)
         try:
             page = context.pages[0] if context.pages else await context.new_page()
-            # HARD US VPN GATE: verify Urban VPN (US) is ON before ever loading tiktok.com
-            await _ensure_us_vpn_before_tiktok(context, page, pdir, interactive=False, max_wait_sec=90)
-            await page.goto("https://www.tiktok.com/tiktokstudio/upload", wait_until="domcontentloaded", timeout=60_000)
+            # HARD US VPN GATE: /tiktok-launch + Urban VPN (US) auto-connect before ever loading tiktok.com
+            await _ensure_us_vpn_before_tiktok(
+                context, page, pdir, interactive=False, max_wait_sec=90, has_proxy=bool(proxy_cfg)
+            )
+            if "tiktok.com/tiktokstudio/upload" not in (page.url or "").lower():
+                await page.goto("https://www.tiktok.com/tiktokstudio/upload", wait_until="domcontentloaded", timeout=60_000)
+            else:
+                await page.wait_for_load_state("domcontentloaded", timeout=30_000)
             await page.wait_for_timeout(await _human_pause(3000, 4500))
 
             if "/login" in page.url.lower():
@@ -482,11 +519,48 @@ async def upload_short_to_tiktok(
             # Wait for post confirmation so we never close tab mid-upload
             await page.wait_for_timeout(5000)
 
-            # Try to extract published TikTok video URL if shown, else return TikTok Studio posts URL
+            # Extract the REAL published TikTok post URL (https://www.tiktok.com/@user/video/<id>)
+            # 1) Check current page HTML / links immediately after posting
             html = await page.content()
             m = TIKTOK_URL_RE.search(html)
             if m:
                 return m.group(0)
+
+            # 2) Navigate to TikTok Studio Posts list and grab the newest post's /video/<id> URL
+            try:
+                if "tiktokstudio/content" not in (page.url or "").lower():
+                    await page.goto("https://www.tiktok.com/tiktokstudio/content", wait_until="domcontentloaded", timeout=30_000)
+                for _attempt in range(5):
+                    await page.wait_for_timeout(3000)
+                    found_url = await page.evaluate(
+                        """() => {
+                            const anchors = Array.from(document.querySelectorAll('a[href*="/video/"]'));
+                            for (const a of anchors) {
+                                const h = a.href || '';
+                                if (/tiktok\\.com\\/@[^/]+\\/video\\/\\d+/.test(h)) return h.split('?')[0];
+                            }
+                            const html = document.documentElement.innerHTML || '';
+                            const m = html.match(/https?:\\/\\/(?:www\\.)?tiktok\\.com\\/@[^/\\s"'<>]+\\/video\\/\\d+/);
+                            return m ? m[0] : '';
+                        }"""
+                    )
+                    if found_url:
+                        return str(found_url)
+                    # Also check if a bare video ID appears in TikTok Studio row links (/tiktokstudio/post/<id> or data-id)
+                    vid_and_handle = await page.evaluate(
+                        """() => {
+                            const html = document.documentElement.innerHTML || '';
+                            const hMatch = html.match(/"uniqueId"\\s*:\\s*"([^"]+)"/) || html.match(/tiktok\\.com\\/@([A-Za-z0-9._]+)/);
+                            const vMatch = html.match(/\\/video\\/(\\d{15,22})/) || html.match(/"itemId"\\s*:\\s*"(\\d{15,22})"/);
+                            if (hMatch && vMatch) return `https://www.tiktok.com/@${hMatch[1]}/video/${vMatch[1]}`;
+                            return '';
+                        }"""
+                    )
+                    if vid_and_handle:
+                        return str(vid_and_handle)
+            except Exception:
+                pass
+
             return "https://www.tiktok.com/tiktokstudio/content"
         finally:
             await context.close()
@@ -494,34 +568,39 @@ async def upload_short_to_tiktok(
 
 async def open_tiktok_login_browser(profile_dir: str | Path, proxy_url: str | None = None) -> None:
     """
-    Launch an isolated interactive Chrome window for a TikTok channel (zero Playwright CDP / zero --no-sandbox)
-    so Google/TikTok Sign-In never hangs, opening an empty tab + Urban VPN extension first.
+    Launch an isolated US-configured Chrome window for a TikTok channel:
+      - If Urban VPN is already installed in this profile: launches Chrome via Playwright,
+        AUTO-turns ON Urban VPN (United States), waits 10s until connected, AUTO-closes the
+        Urban VPN tab, and opens https://www.tiktok.com/tiktokstudio/upload automatically!
+      - If Urban VPN is NOT installed yet in this profile: opens pure Chrome on /tiktok-launch
+        + the Urban VPN Chrome Web Store page so the user can 1-click Add to Chrome first.
     """
     pdir = Path(profile_dir).resolve()
     pdir.mkdir(parents=True, exist_ok=True)
     proxy_cfg = parse_proxy_config(proxy_url)
 
-    chrome_exe = _find_system_chrome_exe()
-    if chrome_exe is not None:
-        popup_url = _find_urban_vpn_popup_url(pdir)
-        cmd = [
-            str(chrome_exe),
-            f"--user-data-dir={pdir}",
-            f"--lang={settings.browser_locale}",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-            "--enforce-webrtc-ip-permission-check",
-        ]
-        if proxy_cfg and proxy_cfg.get("server"):
-            cmd.append(f"--proxy-server={proxy_cfg['server']}")
-        # Tab 1: localhost handoff page (zero external requests, auto-redirects to TikTok Studio the moment VPN tab closes!)
-        # Tab 2 (active foreground): Urban VPN extension (or Chrome Web Store install page if not yet installed)
-        cmd.append(f"http://{settings.app_host}:{settings.app_port}/tiktok-launch")
-        cmd.append(popup_url or URBAN_VPN_CWS_URL)
-        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return
+    popup_url = _find_urban_vpn_popup_url(pdir)
+    if not popup_url:
+        # Urban VPN not installed yet in this profile -> open Chrome Web Store install tab + handoff tab
+        chrome_exe = _find_system_chrome_exe()
+        if chrome_exe is not None:
+            cmd = [
+                str(chrome_exe),
+                f"--user-data-dir={pdir}",
+                f"--lang={settings.browser_locale}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                "--enforce-webrtc-ip-permission-check",
+            ]
+            if proxy_cfg and proxy_cfg.get("server"):
+                cmd.append(f"--proxy-server={proxy_cfg['server']}")
+            cmd.append(f"http://{settings.app_host}:{settings.app_port}/tiktok-launch")
+            cmd.append(URBAN_VPN_CWS_URL)
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
 
+    # Urban VPN IS installed -> auto-turn ON (United States), wait >=10s, auto-close VPN tab, open TikTok Studio!
     async with async_playwright() as p:
         launch_kwargs = _us_browser_context_options(
             pdir,
@@ -531,11 +610,13 @@ async def open_tiktok_login_browser(profile_dir: str | Path, proxy_url: str | No
         context = await p.chromium.launch_persistent_context(**launch_kwargs)
         await _apply_us_stealth_init_script(context)
         page = context.pages[0] if context.pages else await context.new_page()
-        # HARD US VPN GATE: ensure Urban VPN (US) is connected BEFORE loading TikTok Studio
         try:
-            await _ensure_us_vpn_before_tiktok(context, page, pdir, interactive=True)
+            await _ensure_us_vpn_before_tiktok(
+                context, page, pdir, interactive=True, has_proxy=bool(proxy_cfg)
+            )
             if not page.is_closed():
-                await page.goto("https://www.tiktok.com/tiktokstudio/upload", wait_until="domcontentloaded", timeout=60_000)
+                if "tiktok.com/tiktokstudio/upload" not in (page.url or "").lower():
+                    await page.goto("https://www.tiktok.com/tiktokstudio/upload", wait_until="domcontentloaded", timeout=60_000)
                 await page.wait_for_event("close", timeout=0)
         except Exception:
             pass

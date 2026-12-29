@@ -108,24 +108,90 @@ def fetch_broll_image(search_query: str, timeout_sec: float = 10.0) -> Path | No
     return None
 
 
+BROLL_VIDEO_DIR = settings.assets_dir / "broll_videos"
+
+
+def fetch_broll_video(search_query: str, timeout_sec: float = 15.0) -> Path | None:
+    """
+    Fetch a short 0-copyright HD vertical/landscape stock video clip via Pexels Video API
+    (when PEXELS_API_KEY is configured in .env), caching locally in assets/broll_videos/.
+    """
+    api_key = (getattr(settings, "pexels_api_key", "") or "").strip()
+    query = (search_query or "").strip()
+    if not api_key or not query:
+        return None
+    BROLL_VIDEO_DIR.mkdir(parents=True, exist_ok=True)
+    cached_mp4 = BROLL_VIDEO_DIR / f"{_slugify(query)}.mp4"
+    if cached_mp4.exists() and cached_mp4.stat().st_size > 40_000:
+        return cached_mp4
+    try:
+        with httpx.Client(timeout=timeout_sec, follow_redirects=True, headers={"Authorization": api_key, "User-Agent": USER_AGENT}) as client:
+            resp = client.get(
+                "https://api.pexels.com/videos/search",
+                params={"query": query, "per_page": 4, "orientation": "portrait"},
+            )
+            if resp.status_code != 200:
+                return None
+            for vid in resp.json().get("videos") or []:
+                files = vid.get("video_files") or []
+                # Pick a lightweight HD MP4 (720p-1080p)
+                mp4s = [f for f in files if str(f.get("file_type") or "").endswith("mp4") and int(f.get("width") or 0) >= 540]
+                mp4s.sort(key=lambda f: abs(int(f.get("width") or 720) - 720))
+                if not mp4s:
+                    continue
+                dl_url = str(mp4s[0].get("link") or "")
+                if not dl_url:
+                    continue
+                vr = client.get(dl_url)
+                if vr.status_code == 200 and len(vr.content) > 40_000:
+                    cached_mp4.write_bytes(vr.content)
+                    return cached_mp4
+    except Exception:
+        return None
+    return None
+
+
 def prepare_broll_overlays(broll_cues: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
-    Download/load B-roll images into memory for each cue.
-    Returns list of dicts: {at_sec, end_sec, style, image_bgr}.
+    Download/load B-roll moving videos (if Pexels API configured) or contextual photos into memory.
+    Returns list of dicts: {at_sec, end_sec, style, image_bgr, video_frames?}.
     """
     ready: list[dict[str, Any]] = []
     for cue in broll_cues or []:
         query = str(cue.get("search_query") or "").strip()
         if not query:
             continue
+        at = max(0.5, float(cue.get("at_sec", 0.0)))
+        dur = float(np.clip(float(cue.get("duration_sec", 2.5)), 1.5, 4.0))
+
+        # Prefer real moving stock video B-roll when Pexels API key is available
+        v_path = fetch_broll_video(query)
+        if v_path is not None:
+            cap = cv2.VideoCapture(str(v_path))
+            frames: list[np.ndarray] = []
+            if cap.isOpened():
+                while len(frames) < 96:
+                    ok, fr = cap.read()
+                    if not ok:
+                        break
+                    frames.append(fr)
+                cap.release()
+            if len(frames) >= 12:
+                ready.append({
+                    "at_sec": at,
+                    "end_sec": at + dur,
+                    "style": str(cue.get("style") or "fullscreen"),
+                    "image_bgr": frames[0],
+                    "video_frames": frames,
+                })
+                continue
+
         img_path = fetch_broll_image(query)
         if not img_path:
             continue
         img = cv2.imread(str(img_path), cv2.IMREAD_COLOR)
         if img is None:
             continue
-        at = max(0.5, float(cue.get("at_sec", 0.0)))
-        dur = float(np.clip(float(cue.get("duration_sec", 2.5)), 1.5, 4.0))
         ready.append(
             {
                 "at_sec": at,

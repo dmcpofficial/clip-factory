@@ -4,57 +4,181 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Clip Factory — Content Rewards Pipeline</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
-    /* Lightweight GPU-only micro-interactions & smooth visual polish */
-    html { scroll-behavior: smooth; }
+    /* Unified High-Craft Dark SaaS Design System (Lightweight, GPU-only) */
+    html { scroll-behavior: smooth; font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    body { font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif; }
     .tabular-nums, .font-mono { font-variant-numeric: tabular-nums; }
-    button, a[role="button"] {
+
+    /* Unified Button System */
+    button, a[role="button"], .cf-btn {
       cursor: pointer;
-      transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.18s ease, opacity 0.15s ease;
+      transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.18s ease, color 0.15s ease;
     }
-    button:hover:not(:disabled) { transform: translateY(-1px); }
-    button:active:not(:disabled) { transform: translateY(0) scale(0.975); }
-    button:disabled { opacity: 0.65; cursor: not-allowed; transform: none; }
+    .cf-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.4rem;
+      min-height: 38px;
+      padding: 0.5rem 0.95rem;
+      border-radius: 0.65rem;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      line-height: 1.2;
+      white-space: nowrap;
+      user-select: none;
+    }
+    .cf-btn-sm {
+      min-height: 32px;
+      padding: 0.35rem 0.7rem;
+      border-radius: 0.55rem;
+      font-size: 0.75rem;
+    }
+    .cf-btn-lg {
+      min-height: 42px;
+      padding: 0.625rem 1.25rem;
+      border-radius: 0.75rem;
+      font-size: 0.875rem;
+      font-weight: 700;
+    }
+    .cf-btn-primary {
+      background: linear-gradient(180deg, #6366f1 0%, #4f46e5 100%);
+      color: #ffffff;
+      border: 1px solid rgba(129, 140, 248, 0.45);
+      box-shadow: 0 2px 10px -2px rgba(79, 70, 229, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    }
+    .cf-btn-primary:hover:not(:disabled) {
+      background: linear-gradient(180deg, #818cf8 0%, #6366f1 100%);
+      box-shadow: 0 6px 18px -4px rgba(99, 102, 241, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    }
+    .cf-btn-success {
+      background: linear-gradient(180deg, #10b981 0%, #059669 100%);
+      color: #ffffff;
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      box-shadow: 0 2px 10px -2px rgba(5, 150, 105, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    }
+    .cf-btn-success:hover:not(:disabled) {
+      background: linear-gradient(180deg, #34d399 0%, #10b981 100%);
+      box-shadow: 0 6px 18px -4px rgba(16, 185, 129, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    }
+    .cf-btn-secondary {
+      background: rgba(30, 41, 59, 0.9);
+      color: #e2e8f0;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    }
+    .cf-btn-secondary:hover:not(:disabled) {
+      background: rgba(51, 65, 85, 0.95);
+      border-color: rgba(148, 163, 184, 0.35);
+      color: #ffffff;
+    }
+    .cf-btn-sky {
+      background: rgba(14, 165, 233, 0.14);
+      color: #bae6fd;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+    .cf-btn-sky:hover:not(:disabled) {
+      background: rgba(14, 165, 233, 0.26);
+      border-color: rgba(56, 189, 248, 0.6);
+      color: #ffffff;
+    }
+    .cf-btn-cyan {
+      background: rgba(6, 182, 212, 0.15);
+      color: #a5f3fc;
+      border: 1px solid rgba(34, 211, 238, 0.38);
+    }
+    .cf-btn-cyan:hover:not(:disabled) {
+      background: rgba(6, 182, 212, 0.28);
+      border-color: rgba(34, 211, 238, 0.65);
+      color: #ffffff;
+    }
+    .cf-btn-indigo-soft {
+      background: rgba(99, 102, 241, 0.15);
+      color: #c7d2fe;
+      border: 1px solid rgba(129, 140, 248, 0.38);
+    }
+    .cf-btn-indigo-soft:hover:not(:disabled) {
+      background: rgba(99, 102, 241, 0.28);
+      border-color: rgba(129, 140, 248, 0.65);
+      color: #ffffff;
+    }
+    .cf-btn-amber-soft {
+      background: rgba(245, 158, 11, 0.15);
+      color: #fde68a;
+      border: 1px solid rgba(251, 191, 36, 0.38);
+    }
+    .cf-btn-amber-soft:hover:not(:disabled) {
+      background: rgba(245, 158, 11, 0.28);
+      border-color: rgba(251, 191, 36, 0.65);
+      color: #ffffff;
+    }
+    .cf-btn-danger {
+      background: rgba(159, 18, 57, 0.22);
+      color: #fecdd3;
+      border: 1px solid rgba(244, 63, 94, 0.35);
+    }
+    .cf-btn-danger:hover:not(:disabled) {
+      background: rgba(225, 29, 72, 0.85);
+      border-color: rgba(251, 113, 133, 0.7);
+      color: #ffffff;
+    }
+    button:hover:not(:disabled), a.cf-btn:hover { transform: translateY(-1px); }
+    button:active:not(:disabled), a.cf-btn:active { transform: translateY(0) scale(0.975); }
+    button:disabled { opacity: 0.6; cursor: not-allowed; transform: none !important; }
+
+    /* Unified Form Inputs */
+    .cf-input {
+      width: 100%;
+      background: #070c18;
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 0.6rem;
+      padding: 0.5rem 0.75rem;
+      font-size: 0.8125rem;
+      color: #f1f5f9;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .cf-input:hover { border-color: rgba(148, 163, 184, 0.38); }
+    .cf-input:focus {
+      outline: none;
+      border-color: #6366f1;
+      box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.2);
+    }
     button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
       outline: 2px solid rgb(99 102 241 / 0.85);
       outline-offset: 1px;
     }
-    /* Subtle sheen highlight on primary action buttons */
-    button[class*="bg-indigo-600"], button[class*="bg-emerald-600"], button[class*="bg-amber-600"] {
-      position: relative;
-      overflow: hidden;
-      box-shadow: 0 2px 10px -2px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14);
-    }
-    button[class*="bg-indigo-600"]:hover:not(:disabled) {
-      box-shadow: 0 6px 18px -4px rgba(99, 102, 241, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.22);
-    }
-    button[class*="bg-emerald-600"]:hover:not(:disabled) {
-      box-shadow: 0 6px 18px -4px rgba(16, 185, 129, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.22);
-    }
-    /* Lightweight card elevation */
+
+    /* Unified Card Surfaces */
     .cf-card {
-      transition: border-color 0.18s ease, box-shadow 0.2s ease, transform 0.18s ease;
+      background: linear-gradient(180deg, rgba(15, 23, 42, 0.92) 0%, rgba(10, 15, 30, 0.96) 100%);
+      border: 1px solid rgba(148, 163, 184, 0.13);
+      box-shadow: 0 8px 28px -14px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+      transition: border-color 0.18s ease, box-shadow 0.2s ease;
     }
     .cf-card:hover {
-      border-color: rgba(99, 102, 241, 0.45);
-      box-shadow: 0 10px 28px -12px rgba(15, 23, 42, 0.9), 0 0 0 1px rgba(99, 102, 241, 0.15);
+      border-color: rgba(99, 102, 241, 0.38);
+      box-shadow: 0 14px 34px -14px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(99, 102, 241, 0.12);
     }
-    /* Lightweight page entrance */
+
+    /* Lightweight page entrance & dot pulse */
     @keyframes cf-enter {
       from { opacity: 0; transform: translateY(4px); }
       to { opacity: 1; transform: translateY(0); }
     }
-    .cf-main-enter { animation: cf-enter 0.18s ease-out both; }
-    /* Ultra-light status dot pulse (replaces heavy animate-ping) */
+    .cf-main-enter { animation: cf-enter 0.16s ease-out both; }
     @keyframes cf-dot-pulse {
       0%, 100% { opacity: 1; transform: scale(1); }
       50% { opacity: 0.45; transform: scale(0.85); }
     }
     .cf-dot-live { animation: cf-dot-pulse 1.6s ease-in-out infinite; }
     ::-webkit-scrollbar { width: 8px; height: 8px; }
-    ::-webkit-scrollbar-track { background: #0f172a; }
-    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+    ::-webkit-scrollbar-track { background: #070c18; }
+    ::-webkit-scrollbar-thumb { background: #293548; border-radius: 9999px; }
     ::-webkit-scrollbar-thumb:hover { background: #475569; }
     @keyframes cf-spin { to { transform: rotate(360deg); } }
     .cf-spinner {
@@ -73,9 +197,10 @@
           <span class="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-sm font-black shadow-lg shadow-indigo-600/30 group-hover:scale-105 transition">CF</span>
           <span>Clip Factory <span class="text-xs font-semibold text-indigo-400">V1</span></span>
         </a>
-        <nav class="flex items-center gap-1.5 shrink-0">
+        <nav class="flex items-center gap-1 p-1 rounded-xl bg-slate-950/80 border border-slate-800/80 shrink-0">
           {% set nav_items = [
             ('campaigns', '/campaigns', 'Campaigns'),
+            ('manual', '/manual', 'Manual Clipper'),
             ('review', '/review', 'Review Queue'),
             ('saved', '/review?view=saved', 'Saved Videos'),
             ('channels', '/channels', 'Channels'),
@@ -83,7 +208,7 @@
           ] %}
           {% for key, href, label in nav_items %}
             <a href="{{ href }}"
-               class="px-3.5 py-2 rounded-lg text-sm font-semibold whitespace-nowrap transition {{ 'bg-indigo-600 text-white shadow-sm' if active_tab == key else 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">
+               class="px-3.5 py-1.5 rounded-lg text-[13px] font-semibold whitespace-nowrap transition {{ 'bg-indigo-600 text-white shadow-sm shadow-indigo-950/60' if active_tab == key else 'text-slate-400 hover:bg-slate-800/80 hover:text-white' }}">
               {{ label }}
             </a>
           {% endfor %}

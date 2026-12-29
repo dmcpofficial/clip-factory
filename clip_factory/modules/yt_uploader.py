@@ -241,66 +241,146 @@ async def upload_short_to_youtube(
                     yt_url = m.group(0)
 
             # Wait for YouTube Studio to finish uploading 100% BEFORE clicking Publish & before closing tab!
-            # Poll the Studio progress footer for up to 10 minutes so slow connections never abort mid-upload.
-            async def _wait_until_upload_finished(max_wait_sec: int = 600) -> None:
+            # Recursively pierces Polymer/Lit Shadow DOM roots so we never miss "Uploading XX%" progress text.
+            async def _read_studio_status_text() -> str:
+                try:
+                    return await page.evaluate(
+                        """() => {
+                            const out = [];
+                            const selectors = [
+                                'ytcp-video-upload-progress',
+                                '.progress-label',
+                                '[class*="progress-label"]',
+                                'ytcp-uploads-still-processing-dialog',
+                                'ytcp-video-share-dialog',
+                                'ytcp-uploads-dialog #dialog-title',
+                                'ytcp-uploads-dialog .footer',
+                            ];
+                            function walk(root) {
+                                if (!root) return;
+                                for (const sel of selectors) {
+                                    try {
+                                        root.querySelectorAll(sel).forEach(el => {
+                                            const t = (el.innerText || el.textContent || '').trim();
+                                            if (t) out.push(t);
+                                        });
+                                    } catch (e) {}
+                                }
+                                const all = root.querySelectorAll ? root.querySelectorAll('*') : [];
+                                for (const el of all) {
+                                    if (el.shadowRoot) walk(el.shadowRoot);
+                                }
+                            }
+                            walk(document);
+                            return Array.from(new Set(out)).join(' | ');
+                        }"""
+                    )
+                except Exception:
+                    return ""
+
+            async def _wait_until_upload_finished(max_wait_sec: int = 600, after_publish: bool = False) -> None:
                 elapsed = 0
+                saw_uploading = False
                 while elapsed < max_wait_sec:
-                    try:
-                        status_txt = await page.evaluate(
-                            """() => {
-                                const els = document.querySelectorAll(
-                                    'ytcp-video-upload-progress, .progress-label, [class*="progress-label"], ytcp-uploads-still-processing-dialog, ytcp-video-share-dialog'
-                                );
-                                return Array.from(els).map(e => (e.innerText || '').trim()).join(' | ');
-                            }"""
-                        )
-                    except Exception:
-                        status_txt = ""
+                    status_txt = await _read_studio_status_text()
                     low = status_txt.lower()
-                    # Still actively uploading bytes -> NEVER close tab yet!
-                    if any(k in low for k in ("uploading", "% uploaded", "left", "still uploading")):
-                        if "upload complete" not in low and "processing" not in low and "checks complete" not in low:
-                            await page.wait_for_timeout(2000)
-                            elapsed += 2
-                            continue
-                    # Upload finished (processing / checks complete / published / share dialog)
-                    if any(
+                    still_uploading = any(
                         k in low
-                        for k in (
-                            "upload complete",
-                            "finished processing",
-                            "checks complete",
-                            "processing will begin",
-                            "processing hd",
-                            "processing sd",
-                            "video published",
-                            "share a link",
-                        )
-                    ):
+                        for k in ("uploading", "% uploaded", "left", "still uploading")
+                    ) and not any(
+                        done_k in low
+                        for done_k in ("upload complete", "checks complete", "finished processing", "video published")
+                    )
+                    if still_uploading:
+                        saw_uploading = True
+                        await page.wait_for_timeout(2000)
+                        elapsed += 2
+                        continue
+
+                    done_markers = (
+                        "video published",
+                        "share a link",
+                        "video set to public",
+                        "upload complete",
+                        "finished processing",
+                        "checks complete",
+                        "processing will begin",
+                        "processing hd",
+                        "processing sd",
+                    )
+                    if any(k in low for k in done_markers):
+                        # After publish, give Studio 4s extra to finalize network request before closing
+                        if after_publish:
+                            await page.wait_for_timeout(4000)
                         break
-                    # If no uploading text at all after 6s, break safely
-                    if elapsed >= 6:
+
+                    # If we saw active uploading earlier and it vanished, wait 4s more to confirm completion
+                    if saw_uploading and elapsed >= 6:
+                        await page.wait_for_timeout(4000)
+                        break
+                    # Never bail out too early after Publish (give YouTube Studio time to show share dialog)
+                    min_blind_wait = 12 if after_publish else 8
+                    if elapsed >= min_blind_wait:
                         break
                     await page.wait_for_timeout(2000)
                     elapsed += 2
 
             # Wait for file upload to hit 100% before hitting Publish
-            await _wait_until_upload_finished(max_wait_sec=600)
+            await _wait_until_upload_finished(max_wait_sec=600, after_publish=False)
 
-            # Click Publish / Done
+            # Click Publish / Done (if #done-button is still hidden, advance any remaining #next-button step first)
             done_btn = page.locator("#done-button").first
+            for _ in range(2):
+                if await done_btn.is_visible(timeout=2000):
+                    break
+                next_btn = page.locator("#next-button").first
+                if await next_btn.is_visible(timeout=1500):
+                    await next_btn.click(timeout=10_000)
+                    await page.wait_for_timeout(await _human_pause(1000, 1800))
+                    pub = page.locator("tp-yt-paper-radio-button[name='PUBLIC']").first
+                    if await pub.is_visible(timeout=2500):
+                        await pub.click(timeout=10_000)
+                        await page.wait_for_timeout(await _human_pause(600, 1200))
+
+            await done_btn.wait_for(state="visible", timeout=20_000)
             await done_btn.click(timeout=15_000)
             await page.wait_for_timeout(await _human_pause(3000, 5000))
 
             # Double-check after Publish: NEVER close browser if Studio says "Still uploading..." or "Uploading XX%"
-            await _wait_until_upload_finished(max_wait_sec=600)
+            await _wait_until_upload_finished(max_wait_sec=600, after_publish=True)
             await page.wait_for_timeout(3000)
 
-            # Final attempt to read URL from confirmation dialog
+            # Final attempts to read published URL from confirmation dialog, raw HTML, or Studio Content list
             if not yt_url:
-                dialog_link = page.locator("#share-url, a[href*='youtu.be'], a[href*='youtube.com/shorts']").first
+                dialog_link = page.locator("#share-url, a[href*='youtu.be'], a[href*='youtube.com/shorts'], a[href*='youtube.com/watch']").first
                 try:
                     yt_url = (await dialog_link.get_attribute("href", timeout=5000)) or ""
+                except Exception:
+                    pass
+            if not yt_url:
+                try:
+                    m_html = YT_URL_RE.search(await page.content())
+                    if m_html:
+                        yt_url = m_html.group(0)
+                except Exception:
+                    pass
+            if not yt_url:
+                # Fallback: read newest Short/Video ID directly from YouTube Studio Content list (never re-uploads!)
+                try:
+                    await page.goto("https://studio.youtube.com/", wait_until="domcontentloaded", timeout=25_000)
+                    await page.wait_for_timeout(2500)
+                    vid_id = await page.evaluate(
+                        """() => {
+                            const links = Array.from(document.querySelectorAll('a[href*="/video/"]'));
+                            for (const a of links) {
+                                const m = (a.getAttribute('href') || '').match(/\\/video\\/([A-Za-z0-9_-]{11})/);
+                                if (m) return m[1];
+                            }
+                            return '';
+                        }"""
+                    )
+                    if vid_id:
+                        yt_url = f"https://youtube.com/shorts/{vid_id}"
                 except Exception:
                     pass
 

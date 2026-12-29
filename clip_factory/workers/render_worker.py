@@ -6,7 +6,15 @@ from typing import Any
 
 from db.database import fetch_one_dict, get_db, log_job, safe_json_loads
 from modules.ai_planner import plan_viral_clips
-from modules.downloader import DownloadPausedError, download_source_media, find_cached_media, probe_video_metadata
+from modules.downloader import (
+    BrandAssetsOnlyError,
+    DownloadPausedError,
+    download_brand_assets,
+    download_source_media,
+    find_cached_media,
+    find_campaign_folder_assets,
+    probe_video_metadata,
+)
 from modules.transcriber import TranscriptionAbortedError, transcribe_video
 from modules.video_renderer import RenderAbortedError, render_clip
 
@@ -127,7 +135,7 @@ class RenderWorker:
             src = await fetch_one_dict(
                 db,
                 """
-                SELECT sv.*, c.rules_json, c.name AS campaign_name
+                SELECT sv.*, c.rules_json, c.name AS campaign_name, c.allowed_platforms AS campaign_platforms
                 FROM source_videos sv
                 JOIN campaigns c ON c.id = sv.campaign_id
                 WHERE sv.status = 'pending' AND c.status != 'paused'
@@ -172,6 +180,7 @@ class RenderWorker:
                     src_id,
                     lambda: self._is_aborted(campaign_id, src_id),
                     lambda pct, detail: self.set_progress(pct, detail, stage="downloading", source_id=src_id),
+                    campaign_id,
                 )
 
             if self._is_aborted(campaign_id, src_id):
@@ -228,17 +237,41 @@ class RenderWorker:
             self.current_task = f"AI planning clips for source #{src_id}"
             self.set_progress(5.0, "Gemini selecting viral Shorts & SFX cues...", stage="planning", source_id=src_id, clip_id=None)
             rules = safe_json_loads(src.get("rules_json"), {})
+            manual_opts = safe_json_loads(src.get("manual_options_json"), {})
+            if manual_opts and manual_opts.get("is_manual_mode"):
+                rules = {
+                    **rules,
+                    **manual_opts,
+                    "is_manual_mode": True,
+                }
+            camp_plats = safe_json_loads(src.get("campaign_platforms"), [])
+            if camp_plats:
+                rules["allowed_platforms"] = camp_plats
+            max_clips_req = max(1, min(12, int(manual_opts.get("max_clips") or 6))) if manual_opts else 6
             planned_clips = await asyncio.to_thread(
                 plan_viral_clips,
                 transcript_path,
                 rules,
-                6,
+                max_clips_req,
                 lambda pct, detail: self.set_progress(pct, detail, stage="planning", source_id=src_id),
             )
             self.set_progress(100.0, f"Planned {len(planned_clips)} clips", stage="planning", source_id=src_id)
 
             async with get_db() as db:
+                # Anti-duplicate guard: skip any newly planned clip that heavily overlaps an existing clip on this source
+                existing_rows = await db.execute(
+                    "SELECT start_sec, end_sec FROM clips WHERE source_video_id = ? AND status != 'rejected'",
+                    (src_id,),
+                )
+                existing_ranges = [(float(r[0]), float(r[1])) for r in await existing_rows.fetchall()]
+                inserted_count = 0
                 for clip in planned_clips:
+                    cs, ce = float(clip["start_sec"]), float(clip["end_sec"])
+                    cdur = max(0.1, ce - cs)
+                    is_dup = any((max(0.0, min(ce, ee) - max(cs, es)) / cdur) >= 0.45 for es, ee in existing_ranges)
+                    if is_dup:
+                        continue
+                    existing_ranges.append((cs, ce))
                     await db.execute(
                         """
                         INSERT INTO clips (
@@ -253,13 +286,14 @@ class RenderWorker:
                             clip.get("description", ""),
                             json.dumps(clip.get("tags", [])),
                             clip.get("hook_text", ""),
-                            float(clip["start_sec"]),
-                            float(clip["end_sec"]),
+                            cs,
+                            ce,
                             float(clip["duration_sec"]),
                             float(clip.get("viral_score", 0.0)),
                             json.dumps(clip),
                         ),
                     )
+                    inserted_count += 1
                 await db.execute("UPDATE source_videos SET status = 'planned' WHERE id = ?", (src_id,))
                 await db.commit()
 
@@ -270,6 +304,20 @@ class RenderWorker:
                 f"Planned {len(planned_clips)} viral clips [style: {detected_style}] from source #{src_id}",
                 ref_id=src_id,
             )
+            return True
+        except BrandAssetsOnlyError as exc:
+            # Link turned out to be a Logo / Image folder (0 videos) — auto-attach to campaign brand assets and remove from video queue!
+            self.clear_progress()
+            async with get_db() as db:
+                camp_row = await fetch_one_dict(db, "SELECT rules_json FROM campaigns WHERE id = ?", (campaign_id,))
+                camp_rules = safe_json_loads(camp_row.get("rules_json") if camp_row else None, {})
+                b_urls = list(dict.fromkeys([*(camp_rules.get("brand_asset_urls") or []), str(src["source_url"])]))
+                camp_rules["brand_asset_urls"] = b_urls
+                camp_rules["requires_logo_or_watermark"] = True
+                await db.execute("UPDATE campaigns SET rules_json = ? WHERE id = ?", (json.dumps(camp_rules), campaign_id))
+                await db.execute("DELETE FROM source_videos WHERE id = ?", (src_id,))
+                await db.commit()
+            await log_job("render_worker", "brand_assets_auto_routed", str(exc), ref_id=campaign_id)
             return True
         except (DownloadPausedError, TranscriptionAbortedError):
             was_deleted = (src_id in self._deleted_sources) or (campaign_id in self._deleted_campaigns)
@@ -300,7 +348,7 @@ class RenderWorker:
             clip = await fetch_one_dict(
                 db,
                 """
-                SELECT cl.*, sv.local_path, sv.transcript_path
+                SELECT cl.*, sv.local_path, sv.transcript_path, sv.manual_options_json, c.rules_json
                 FROM clips cl
                 JOIN source_videos sv ON sv.id = cl.source_video_id
                 JOIN campaigns c ON c.id = cl.campaign_id
@@ -326,6 +374,41 @@ class RenderWorker:
             self.set_progress(2.0, "Starting 9:16 render...", stage="rendering", source_id=clip_src_id, clip_id=clip_id)
             await log_job("render_worker", "render", f"Rendering clip #{clip_id}", ref_id=clip_id)
             plan = safe_json_loads(clip.get("plan_json"), {})
+            camp_rules = safe_json_loads(clip.get("rules_json"), {})
+            manual_opts = safe_json_loads(clip.get("manual_options_json"), {})
+            plan["campaign_id"] = clip_camp_id
+            plan["logo_position"] = str(camp_rules.get("logo_position") or "top_right")
+            plan["requires_logo_or_watermark"] = bool(camp_rules.get("requires_logo_or_watermark", False))
+            plan["allow_silence_cuts"] = bool(manual_opts.get("allow_silence_cuts", camp_rules.get("allow_silence_cuts", True)))
+            plan["min_clip_seconds"] = int(manual_opts.get("min_clip_seconds") or camp_rules.get("min_clip_seconds") or 15)
+            if manual_opts.get("is_manual_mode"):
+                plan["is_manual_mode"] = True
+                plan["require_bg_music"] = bool(manual_opts.get("require_bg_music", True)) and str(manual_opts.get("music_mode") or "auto") != "none"
+                if manual_opts.get("cutting_intensity"):
+                    plan["cutting_intensity"] = str(manual_opts["cutting_intensity"])
+                if manual_opts.get("framing_mode"):
+                    plan["framing_mode"] = str(manual_opts["framing_mode"])
+                if manual_opts.get("caption_preset"):
+                    st_m = dict(plan.get("sample_style") or {})
+                    st_m["caption_style"] = str(manual_opts["caption_preset"])
+                    plan["sample_style"] = st_m
+            dvs = camp_rules.get("doc_visual_style") if isinstance(camp_rules.get("doc_visual_style"), dict) else {}
+            if dvs.get("framing_mode"):
+                plan.setdefault("framing_mode", dvs["framing_mode"])
+            if camp_rules.get("sample_style") and not plan.get("sample_style"):
+                plan["sample_style"] = camp_rules["sample_style"]
+            if camp_rules.get("no_clickbait"):
+                plan["no_clickbait"] = True
+
+            # If campaign has brand_asset_urls (logo/watermark link) not yet downloaded, fetch them before rendering!
+            brand_urls = list(camp_rules.get("brand_asset_urls") or [])
+            if brand_urls:
+                existing_assets = find_campaign_folder_assets(clip["local_path"], campaign_id=clip_camp_id)
+                if not existing_assets.get("logo_path"):
+                    try:
+                        await asyncio.to_thread(download_brand_assets, brand_urls, clip_camp_id)
+                    except Exception:
+                        pass
 
             rendered_path, subtitle_path = await asyncio.to_thread(
                 render_clip,

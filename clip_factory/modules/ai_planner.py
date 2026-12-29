@@ -11,6 +11,7 @@ from google.genai import types
 from pydantic import BaseModel, Field
 
 from config import settings
+from modules.doc_parser import sanitize_required_description_text
 from modules.gemini_client import generate_content_with_fallback
 
 
@@ -66,7 +67,15 @@ class PlannedClip(BaseModel):
     start_sec: float = Field(description="Absolute start timestamp in source video (seconds).")
     end_sec: float = Field(description="Absolute end timestamp in source video (seconds).")
     viral_score: float = Field(ge=0.0, le=100.0, description="Predicted retention/virality score 0-100.")
-    music_mood: Literal["tension", "hype", "podcast_ambient", "comedy_quirky", "none"] = Field(default="podcast_ambient")
+    music_mood: Literal[
+        "tension",
+        "hype",
+        "podcast_ambient",
+        "comedy_quirky",
+        "emotional",
+        "cinematic_story",
+        "none",
+    ] = Field(default="podcast_ambient")
     rationale: str = Field(default="", description="Why this moment will hold >80% retention.")
     zoom_cues: list[ZoomCue] = Field(default_factory=list)
     sfx_cues: list[SfxCue] = Field(default_factory=list)
@@ -289,8 +298,10 @@ def _resolve_audience_hashtags(rules: dict[str, Any]) -> list[str]:
     blob = " ".join(blob_parts)
     low = blob.lower()
 
-    # Respect strict rules forbidding extra hashtags
-    if any(p in low for p in ("no hashtags", "no extra hashtags", "do not add hashtags", "only use these hashtags")):
+    # Respect strict rules forbidding hashtags or extra hashtags
+    if bool(rules.get("forbid_hashtags", False)) or bool(rules.get("strict_hashtags_only", False)):
+        return []
+    if any(p in low for p in ("no hashtags", "no hashtag", "no extra hashtags", "do not add hashtags", "do not use hashtags", "don't use hashtags", "only use these hashtags")):
         return []
 
     country_patterns: list[tuple[str, str]] = [
@@ -339,9 +350,127 @@ def _resolve_audience_hashtags(rules: dict[str, Any]) -> list[str]:
     if not found:
         found = ["#US", "#Canada"]
 
-    # Exclude any banned words
+    # Exclude any banned words or forbidden hashtags
     banned_low = {str(b).strip().lower().lstrip("#") for b in (rules.get("banned_words") or []) if str(b).strip()}
-    return [t for t in found if t.lstrip("#").lower() not in banned_low][:4]
+    forb_tags = {str(b).strip().lower().lstrip("#") for b in (rules.get("forbidden_hashtags") or []) if str(b).strip()}
+    blocked_tags = banned_low | forb_tags
+    return [t for t in found if t.lstrip("#").lower() not in blocked_tags][:4]
+
+
+def enforce_strict_tags_and_mentions(
+    title: str,
+    description: str,
+    rules: dict[str, Any] | None,
+    *,
+    platform: str = "youtube",
+    audience_hashtags: list[str] | None = None,
+) -> tuple[str, str]:
+    """
+    Deterministically enforce every campaign @mention and #hashtag rule on title & description:
+      - forbid_hashtags=True -> strips ALL #hashtags from title and description
+      - strict_hashtags_only=True -> strips any #hashtag not in required_hashtags
+      - forbidden_hashtags -> strips those exact #hashtags
+      - forbid_mentions=True -> strips ALL @mentions from title and description
+      - strict_mentions_only=True -> strips any @mention not in allowed platform mentions
+      - forbidden_mentions -> strips those exact @mentions
+      - Platform-specific @mentions -> guarantees ONLY the target platform's @mentions are present
+    """
+    r = rules or {}
+    forbid_hashtags = bool(r.get("forbid_hashtags", False))
+    strict_hashtags_only = bool(r.get("strict_hashtags_only", False))
+    forbid_mentions = bool(r.get("forbid_mentions", False))
+    strict_mentions_only = bool(r.get("strict_mentions_only", False))
+
+    req_hashtags = [str(x).strip() for x in (r.get("required_hashtags") or []) if str(x).strip()]
+    forb_hashtags = {str(x).strip().lower().lstrip("#") for x in (r.get("forbidden_hashtags") or []) if str(x).strip()}
+    forb_mentions = {str(x).strip().lower().lstrip("@") for x in (r.get("forbidden_mentions") or []) if str(x).strip()}
+
+    mbp = r.get("required_mentions_by_platform") if isinstance(r.get("required_mentions_by_platform"), dict) else {}
+    plat_key = (platform or "youtube").strip().lower()
+    plat_mentions = [str(m).strip() for m in (mbp.get(plat_key) or []) if str(m).strip()]
+    raw_mentions = [str(m).strip() for m in (r.get("required_mentions") or []) if str(m).strip()]
+    target_mentions = [] if forbid_mentions else (plat_mentions if plat_mentions else raw_mentions)
+
+    other_plat_mentions = {
+        str(m).strip().lower().lstrip("@")
+        for pk, ml in mbp.items()
+        if str(pk).lower() != plat_key
+        for m in (ml or [])
+        if str(m).strip()
+    } - {m.lower().lstrip("@") for m in target_mentions}
+
+    t = (title or "").strip()
+    d = (description or "").strip()
+
+    # 1. Enforce #hashtag restrictions on BOTH title and description
+    allowed_tags_low = {x.lower().lstrip("#") for x in req_hashtags}
+    if not strict_hashtags_only and audience_hashtags:
+        allowed_tags_low |= {x.lower().lstrip("#") for x in audience_hashtags}
+
+    def _clean_hashtags(text: str) -> str:
+        if forbid_hashtags:
+            return re.sub(r"(?<!\w)#[A-Za-z0-9_]+", "", text)
+        def _repl(m: re.Match[str]) -> str:
+            tok = m.group(0)[1:].lower()
+            if tok in forb_hashtags:
+                return ""
+            if strict_hashtags_only and tok not in allowed_tags_low:
+                return ""
+            return m.group(0)
+        return re.sub(r"(?<!\w)#[A-Za-z0-9_]+", _repl, text)
+
+    t = _clean_hashtags(t)
+    d = _clean_hashtags(d)
+
+    # 2. Enforce @mention restrictions on BOTH title and description
+    allowed_mentions_low = {x.lower().lstrip("@") for x in target_mentions}
+
+    def _clean_mentions(text: str) -> str:
+        if forbid_mentions:
+            return re.sub(r"(?<!\w)@[A-Za-z0-9_.-]+", "", text)
+        def _repl(m: re.Match[str]) -> str:
+            tok = m.group(0)[1:].lower().rstrip(".,;:!?")
+            if tok in forb_mentions or tok in other_plat_mentions:
+                return ""
+            if strict_mentions_only and tok not in allowed_mentions_low:
+                return ""
+            return m.group(0)
+        return re.sub(r"(?<!\w)@[A-Za-z0-9_.-]+", _repl, text)
+
+    t = _clean_mentions(t)
+    d = _clean_mentions(d)
+
+    # Clean collapsed spaces while preserving newlines
+    t = re.sub(r"[ \t]{2,}", " ", t).strip()
+    d = "\n".join(re.sub(r"[ \t]{2,}", " ", ln).strip() for ln in d.splitlines()).strip()
+
+    # 3. Guarantee required @mentions (if allowed)
+    if not forbid_mentions:
+        for mention in target_mentions:
+            m = mention.strip()
+            if not m:
+                continue
+            if not m.startswith("@") and " " not in m and "http" not in m.lower():
+                m = f"@{m}"
+            if m.lower().lstrip("@") in forb_mentions:
+                continue
+            if m.lower() not in d.lower():
+                d = f"{d} {m}".strip()
+
+    # 4. Guarantee required #hashtags (and audience hashtags unless strict/forbidden)
+    if not forbid_hashtags:
+        tags_to_add = list(req_hashtags)
+        if not strict_hashtags_only and audience_hashtags:
+            tags_to_add.extend(audience_hashtags)
+        for tag in tags_to_add:
+            t_raw = str(tag or "").strip()
+            if not t_raw or t_raw.lower().lstrip("#") in forb_hashtags:
+                continue
+            t_fmt = t_raw if (t_raw.startswith("#") or " " in t_raw) else f"#{t_raw}"
+            if t_raw.lower() not in d.lower() and t_fmt.lower() not in d.lower():
+                d = f"{d} {t_fmt}".strip()
+
+    return t, d
 
 
 def plan_viral_clips(
@@ -358,17 +487,53 @@ def plan_viral_clips(
     if not segments:
         return []
 
+    is_manual_mode = bool(rules.get("is_manual_mode", False))
+    manual_start = rules.get("manual_start_sec")
+    manual_end = rules.get("manual_end_sec")
+    if manual_start is not None or manual_end is not None:
+        ms = float(manual_start or 0.0)
+        me = float(manual_end) if manual_end is not None else float(segments[-1]["end"])
+        filtered_segs = [s for s in segments if float(s["end"]) >= ms and float(s["start"]) <= me]
+        if filtered_segs:
+            segments = filtered_segs
+
     if not settings.gemini_api_key:
         return _heuristic_fallback_plan(segments, rules, max_clips)
 
-    min_len = max(12, int(rules.get("min_clip_seconds", 18) or 18))
+    min_len = max(10, int(rules.get("min_clip_seconds", 18) or 18))
     max_len = min(59, int(rules.get("max_clip_seconds", 55) or 55))
+    music_mode = str(rules.get("music_mode") or "auto").strip().lower()
+    cutting_intensity = str(rules.get("cutting_intensity") or "smart_auto").strip().lower()
+    manual_focus = str(rules.get("focus_prompt") or "").strip()
+    require_bg_music = bool(rules.get("require_bg_music", is_manual_mode)) and (music_mode != "none")
+    caption_preset = str(rules.get("caption_preset") or "").strip().lower()
     required_title_text = str(rules.get("required_title_text") or "").strip()
-    required_hashtags = rules.get("required_hashtags") or []
-    required_mentions = rules.get("required_mentions") or []
-    required_desc_text = str(rules.get("required_description_text") or "").strip()
+    allowed_low = {str(p).strip().lower() for p in (rules.get("allowed_platforms") or []) if str(p).strip()}
+    if "tiktok" in allowed_low and "youtube" not in allowed_low:
+        primary_platform = "tiktok"
+    elif rules.get("allows_youtube_shorts") is False and ("tiktok" in allowed_low or not allowed_low):
+        primary_platform = "tiktok"
+    else:
+        primary_platform = "youtube"
+
+    forbid_hashtags = bool(rules.get("forbid_hashtags", False))
+    strict_hashtags_only = bool(rules.get("strict_hashtags_only", False))
+    forbid_mentions = bool(rules.get("forbid_mentions", False))
+    strict_mentions_only = bool(rules.get("strict_mentions_only", False))
+    forbidden_hashtags = rules.get("forbidden_hashtags") or []
+    forbidden_mentions = rules.get("forbidden_mentions") or []
+    required_hashtags = [] if forbid_hashtags else (rules.get("required_hashtags") or [])
+    mentions_by_plat = rules.get("required_mentions_by_platform") if isinstance(rules.get("required_mentions_by_platform"), dict) else {}
+    primary_mentions = [str(m).strip() for m in (mentions_by_plat.get(primary_platform) or []) if str(m).strip()]
+    raw_mentions = [str(m).strip() for m in (rules.get("required_mentions") or []) if str(m).strip()]
+    # Use ONLY the campaign's primary platform mentions (upload_worker auto-swaps on cross-posts!)
+    required_mentions = [] if forbid_mentions else (primary_mentions if primary_mentions else raw_mentions)
+    required_desc_text = sanitize_required_description_text(str(rules.get("required_description_text") or ""))
     campaign_summary = str(rules.get("campaign_summary") or "").strip()
     raw_rules_excerpt = str(rules.get("raw_rules_excerpt") or "").strip()
+    doc_visual_notes = str(rules.get("doc_visual_notes") or "").strip()
+    no_clickbait = bool(rules.get("no_clickbait", False))
+    forbid_blurred_bg = bool(rules.get("forbid_blurred_bg", False))
     sample_style = rules.get("sample_style") if isinstance(rules.get("sample_style"), dict) else None
     banned_words = rules.get("banned_words") or []
     guidelines = rules.get("editing_guidelines") or []
@@ -391,9 +556,23 @@ def plan_viral_clips(
         else "- Campaign rules forbid B-roll/overlays: return EMPTY lists for broll_cues and popup_cues."
     )
     music_instruction = (
-        "- Pick music_mood that matches the exact emotional tone of THIS clip ('tension' for serious/emotional/dramatic stories, 'hype' for energetic wins/breakthroughs, 'podcast_ambient' for thoughtful business/podcast talk, 'comedy_quirky' for playful banter, or 'none' if raw audio/laughter lands better)."
-        if perms["allow_background_music"]
-        else "- Campaign rules forbid background music: set music_mood='none' for every clip."
+        f"- MANDATORY BACKGROUND MUSIC: Set music_mood='{music_mode}' for every clip."
+        if (music_mode not in ("auto", "none", "") and perms["allow_background_music"])
+        else (
+            "- ESSENTIAL VIDEO-MATCHED BACKGROUND MUSIC (NEVER return 'none'): Choose the exact music_mood that matches THIS clip's energy and emotion: "
+            "'emotional' (heartfelt, personal story, sad/inspiring advice), "
+            "'cinematic_story' (documentary, deep storytelling, history, investigative reveal), "
+            "'tension' (dramatic, urgent, controversial, high-stakes debate), "
+            "'hype' (high-energy wins, motivation, sports, breakthroughs, gaming), "
+            "'comedy_quirky' (funny banter, roast, prank, lighthearted moments), "
+            "'podcast_ambient' (clean smart business/podcast conversation). Every clip MUST have a fitting non-'none' music_mood."
+            if (require_bg_music and perms["allow_background_music"])
+            else (
+                "- Pick music_mood that matches the exact emotional tone of THIS clip ('emotional', 'cinematic_story', 'tension', 'hype', 'podcast_ambient', 'comedy_quirky', or 'none' if raw audio/laughter lands better)."
+                if perms["allow_background_music"]
+                else "- Campaign rules forbid background music: set music_mood='none' for every clip."
+            )
+        )
     )
 
     for chunk_idx, chunk in enumerate(chunks):
@@ -401,45 +580,73 @@ def plan_viral_clips(
             pct = (chunk_idx / max(1, len(chunks))) * 95.0
             on_progress(pct, f"Gemini analyzing chunk {chunk_idx + 1} / {len(chunks)}...")
         chunk_text = _format_chunk_for_prompt(chunk)
-        prompt = (
-            "You are an elite viral YouTube Shorts producer for Content Rewards clipping campaigns.\n"
-            f"Analyze transcript chunk {chunk_idx + 1}/{len(chunks)} and:\n"
-            "1) First identify the video's content_style ('podcast', 'funny_comedy', 'livestream_gaming', 'interview_news', or 'motivational_speech') and adapt your pacing, music_mood, zooms, B-roll, and popups to fit that style naturally.\n"
-            "   - podcast: conversational storytelling, gentle zooms, fullscreen B-roll + brand popups, ambient music.\n"
-            "   - funny_comedy: tight comedic timing & punchlines, keep speaker reactions visible (prefer popups over fullscreen B-roll), music_mood='none' so laughter lands cleanly.\n"
-            "   - livestream_gaming: energetic stream highlights, avoid B-roll that covers live action, music_mood='none'.\n"
-            "   - interview_news: crisp broadcast framing, contextual B-roll & company/entity popups, minimal SFX.\n"
-            "   - motivational_speech: cinematic slow_push zooms, inspiring B-roll, tension/hype music.\n"
-            "2) Select up to 3 high-retention standalone clips.\n\n"
-            "STRICT RULES (MUST FOLLOW 100% FOR TITLE, DESCRIPTION, AND HASHTAGS):\n"
-            f"- Campaign summary & core goal: {campaign_summary or 'Create high-retention Shorts matching the campaign rules.'}\n"
-            f"- Clip duration MUST be between {min_len} and {max_len} seconds (strictly under 60s for YouTube Shorts/TikTok).\n"
-            "- VIRAL RETENTION PLAYBOOK (Hormozi / OpusClip / Ali Abdaal standard):\n"
-            "  * IN-MEDIAS-RES HOOK: NEVER start with conversational warmups ('So yeah...', 'Um...', 'Great question', 'Welcome back'). Cut straight to the boldest claim, stark contrast ('Most people do X, top 1% do Y'), dollar figure, or emotional turn!\n"
-            "  * SELF-CONTAINED MICRO-STORY: Every clip MUST deliver a complete setup -> tension -> punchline/payoff (bonus points if the ending loops seamlessly back to the opening hook).\n"
-            "  * SCROLL-STOPPING `hook_text` (4 to 9 punchy words): Write a sharp curiosity-gap overlay headline (e.g. 'The $10M mistake most founders make') that grounds viewers scrolling on mute.\n"
-            "  * ATTENTION RESETS: Place subtle zoom cues on major emotional shifts or key takeaways so no talking-head stretch feels static for >10s.\n"
-            f"- Required Title text/name (MUST appear in title): {required_title_text or 'Follow campaign rules below'}\n"
-            f"- Required hashtags (MUST appear in description): {required_hashtags}\n"
-            f"- Top-tier / target audience hashtags (MUST also include in description for geo targeting): {audience_hashtags}\n"
-            f"- Required @mentions (MUST appear in description): {required_mentions}\n"
-            f"- Required caption/description text (MUST appear in description): {required_desc_text or 'Follow campaign rules below'}\n"
-            f"- Banned words/topics to strictly avoid in title, description, and clip selection: {banned_words}\n"
-            f"- Campaign editing & formatting guidelines: {guidelines}\n"
-            + (f"- VERBATIM CAMPAIGN RULES (from Web Page / Notion / Google Doc):\n{raw_rules_excerpt[:2200]}\n" if raw_rules_excerpt else "")
-            + (
-                f"- LEARNED SAMPLE VIDEO STYLE (replicate this look while obeying campaign rules above): "
-                f"layout={sample_style.get('layout_style')}, captions={sample_style.get('caption_style')} ({sample_style.get('caption_position')}), "
-                f"broll={sample_style.get('uses_broll_overlays')}, popups={sample_style.get('uses_logo_popups')}, "
-                f"zoom={sample_style.get('zoom_intensity')}, notes={sample_style.get('pacing_notes')}\n"
-                if sample_style
-                else ""
+        if is_manual_mode:
+            clips_per_chunk = max(1, min(4, max_clips))
+            prompt = (
+                "You are an elite viral YouTube Shorts & TikTok editor in MANUAL FREESTYLE MODE (zero campaign restrictions).\n"
+                f"Analyze transcript chunk {chunk_idx + 1}/{len(chunks)} and:\n"
+                "1) Detect the video's content_style ('podcast', 'funny_comedy', 'livestream_gaming', 'interview_news', or 'motivational_speech').\n"
+                f"2) Select up to {clips_per_chunk} highest-retention standalone clips with TIGHT, SNAPPY CUTTING and PERFECTLY MATCHED BACKGROUND SOUND.\n\n"
+                "FREESTYLE EDITING PRIORITIES:\n"
+                f"- Clip duration MUST be between {min_len} and {max_len} seconds (strictly under 60s).\n"
+                + (f"- USER FOCUS INSTRUCTION (HIGHEST PRIORITY): {manual_focus}\n" if manual_focus else "")
+                + (
+                    f"- TIME WINDOW: Stay strictly inside {float(manual_start or 0.0):.1f}s to {float(manual_end or 0.0):.1f}s.\n"
+                    if (manual_start is not None and manual_end is not None)
+                    else ""
+                )
+                + "- ESSENTIAL TIGHT CUTTING: Start IN-MEDIAS-RES right on the sharpest hook, boldest claim, joke setup, or emotional turning point (NEVER include slow warmups or filler intros). End cleanly on the punchline or payoff.\n"
+                "- SCORING RUBRIC FOR `viral_score` (0-100): Hook strength in first 2s (0-45) + Emotional/comedic/insightful payoff (0-35) + Replay/share potential (0-20).\n"
+                "- Write a scroll-stopping viral title (<70 chars), punchy 4-8 word `hook_text`, clean engaging description + 3-5 relevant hashtags (including #shorts and top-tier geo tags like #US #Canada).\n"
+                "- DYNAMIC VISUAL CUTS: Place 2-3 smart zoom_cues on emotional shifts/punchlines, 1-2 crisp sfx_cues (spaced >=10s apart), 1-2 contextual broll_cues, and 1-2 popup_cues when brands/people/places are named.\n"
+                f"{music_instruction}\n\n"
+                f"TRANSCRIPT:\n{chunk_text}"
             )
-            + f"{zoom_instruction}\n"
-            f"{broll_instruction}\n"
-            f"{music_instruction}\n\n"
-            f"TRANSCRIPT:\n{chunk_text}"
-        )
+        else:
+            prompt = (
+                "You are an elite viral YouTube Shorts producer for Content Rewards clipping campaigns.\n"
+                f"Analyze transcript chunk {chunk_idx + 1}/{len(chunks)} and:\n"
+                "1) First identify the video's content_style ('podcast', 'funny_comedy', 'livestream_gaming', 'interview_news', or 'motivational_speech') and adapt your pacing, music_mood, zooms, B-roll, and popups to fit that style naturally.\n"
+                "   - podcast: conversational storytelling, gentle zooms, fullscreen B-roll + brand popups, ambient music.\n"
+                "   - funny_comedy: tight comedic timing & punchlines, keep speaker reactions visible (prefer popups over fullscreen B-roll), music_mood='none' so laughter lands cleanly.\n"
+                "   - livestream_gaming: energetic stream highlights, avoid B-roll that covers live action, music_mood='none'.\n"
+                "   - interview_news: crisp broadcast framing, contextual B-roll & company/entity popups, minimal SFX.\n"
+                "   - motivational_speech: cinematic slow_push zooms, inspiring B-roll, tension/hype music.\n"
+                "2) Select up to 3 high-retention standalone clips.\n\n"
+                "STRICT RULES (MUST FOLLOW 100% FOR TITLE, DESCRIPTION, AND HASHTAGS):\n"
+                f"- Campaign summary & core goal: {campaign_summary or 'Create high-retention Shorts matching the campaign rules.'}\n"
+                f"- Clip duration MUST be between {min_len} and {max_len} seconds (strictly under 60s; target the 30-45s retention sweet spot when possible).\n"
+                "- SCORING RUBRIC FOR `viral_score` (0-100): Hook strength in first 2s (0-40) + Complete emotional/insightful payoff (0-35) + Alignment with THIS campaign's exact topic/creator/brief goals (0-25).\n"
+                "- VIRAL RETENTION PLAYBOOK (Hormozi / OpusClip / Ali Abdaal standard):\n"
+                "  * IN-MEDIAS-RES HOOK: NEVER start with conversational warmups ('So yeah...', 'Um...', 'Great question', 'Welcome back'). Cut straight to the boldest claim, stark contrast ('Most people do X, top 1% do Y'), dollar figure, or emotional turn!\n"
+                "  * SELF-CONTAINED MICRO-STORY: Every clip MUST deliver a complete setup -> tension -> punchline/payoff (bonus points if the ending loops seamlessly back to the opening hook).\n"
+                "  * SCROLL-STOPPING `hook_text` (4 to 9 punchy words): Write a sharp curiosity-gap overlay headline (e.g. 'The $10M mistake most founders make') that grounds viewers scrolling on mute.\n"
+                "  * ATTENTION RESETS: Place subtle zoom cues on major emotional shifts or key takeaways so no talking-head stretch feels static for >10s.\n"
+                f"- Required Title text/name (MUST appear in title): {required_title_text or 'Follow campaign rules below'}\n"
+                + ("- NO CLICKBAIT RULE (STRICT): Title and hook_text MUST be 100% truthful to the exact words spoken in the clip. NEVER exaggerate, twist the speaker's words, or use misleading clickbait!\n" if no_clickbait else "")
+                + ("- HASHTAGS STRICTLY FORBIDDEN: Do NOT include ANY #hashtags anywhere in title or description!\n" if forbid_hashtags else f"- Required hashtags (MUST appear in description): {required_hashtags}\n")
+                + ("- STRICT HASHTAGS ONLY: Do NOT add any hashtags beyond required_hashtags!\n" if strict_hashtags_only and not forbid_hashtags else f"- Top-tier / target audience hashtags (MUST also include in description for geo targeting): {audience_hashtags}\n")
+                + (f"- Forbidden #hashtags (NEVER use): {forbidden_hashtags}\n" if forbidden_hashtags else "")
+                + ("- @MENTIONS STRICTLY FORBIDDEN: Do NOT tag or @mention ANY account in title or description!\n" if forbid_mentions else f"- Required {primary_platform.title()} @mentions ONLY (do NOT dump other platforms' handles here): {required_mentions}\n")
+                + (f"- Forbidden @mentions (NEVER tag): {forbidden_mentions}\n" if forbidden_mentions else "")
+                + f"- Required literal video description text (ONLY if specified — NEVER paste channel bio rules into the video description): {required_desc_text or 'None'}\n"
+                f"- Banned words/topics to strictly avoid in title, description, and clip selection: {banned_words}\n"
+                f"- Campaign editing & formatting guidelines: {guidelines}\n"
+                + (f"- VISUAL STYLE FROM BRIEF REFERENCE IMAGES (match this look!): {doc_visual_notes}\n" if doc_visual_notes else "")
+                + (f"- VERBATIM CAMPAIGN RULES (from Web Page / Notion / Google Doc):\n{raw_rules_excerpt[:2200]}\n" if raw_rules_excerpt else "")
+                + (
+                    f"- LEARNED SAMPLE VIDEO STYLE (replicate this look while obeying campaign rules above): "
+                    f"layout={sample_style.get('layout_style')}, captions={sample_style.get('caption_style')} ({sample_style.get('caption_position')}), "
+                    f"broll={sample_style.get('uses_broll_overlays')}, popups={sample_style.get('uses_logo_popups')}, "
+                    f"zoom={sample_style.get('zoom_intensity')}, notes={sample_style.get('pacing_notes')}\n"
+                    if sample_style
+                    else ""
+                )
+                + f"{zoom_instruction}\n"
+                f"{broll_instruction}\n"
+                f"{music_instruction}\n\n"
+                f"TRANSCRIPT:\n{chunk_text}"
+            )
 
         response = generate_content_with_fallback(
             contents=prompt,
@@ -491,6 +698,12 @@ def plan_viral_clips(
             if sample_style:
                 item["sample_style"] = sample_style
             item["editing_permissions"] = perms
+            item["no_clickbait"] = no_clickbait
+            item["forbid_blurred_bg"] = forbid_blurred_bg
+            if doc_visual_notes:
+                item["doc_visual_notes"] = doc_visual_notes
+            if mentions_by_plat:
+                item["required_mentions_by_platform"] = mentions_by_plat
             if not perms["allow_zoom_sfx"]:
                 item["zoom_cues"] = []
                 item["sfx_cues"] = []
@@ -510,8 +723,27 @@ def plan_viral_clips(
                     if len(filtered_sfx) >= max_sfx:
                         break
                 item["sfx_cues"] = filtered_sfx
-            if not perms["allow_background_music"]:
+            if not perms["allow_background_music"] or music_mode == "none":
                 item["music_mood"] = "none"
+            elif music_mode not in ("auto", ""):
+                item["music_mood"] = music_mode
+            elif require_bg_music and str(item.get("music_mood") or "none").lower() == "none":
+                style_music_fallback = {
+                    "funny_comedy": "comedy_quirky",
+                    "livestream_gaming": "hype",
+                    "motivational_speech": "emotional",
+                    "interview_news": "cinematic_story",
+                    "podcast": "podcast_ambient",
+                }
+                item["music_mood"] = style_music_fallback.get(detected_style, "podcast_ambient")
+
+            item["is_manual_mode"] = is_manual_mode
+            item["require_bg_music"] = require_bg_music
+            item["cutting_intensity"] = cutting_intensity
+            if caption_preset:
+                st_copy = dict(item.get("sample_style") or {})
+                st_copy["caption_style"] = caption_preset
+                item["sample_style"] = st_copy
             if not perms["allow_broll_overlays"]:
                 item["broll_cues"] = []
                 item["popup_cues"] = []
@@ -520,40 +752,38 @@ def plan_viral_clips(
                     item["broll_cues"] = []
                 if not style_profile["allow_popups"]:
                     item["popup_cues"] = []
-            # Hard-enforce required title text, description text, @mentions, and #hashtags from campaign rules
+            # Hard-enforce required title text, description text, and STRICT @mention / #hashtag allow/forbid rules
             title = str(item.get("title") or "").strip()
             if required_title_text and required_title_text.lower() not in title.lower():
                 candidate_title = f"{title} | {required_title_text}"
                 title = candidate_title[:95] if len(candidate_title) <= 95 else f"{required_title_text}: {title}"[:95]
-            item["title"] = title
 
             desc = str(item.get("description") or "").strip()
             if required_desc_text and required_desc_text.lower() not in desc.lower():
                 desc = f"{desc}\n{required_desc_text}".strip()
-            for mention in required_mentions:
-                m = str(mention or "").strip()
-                if not m:
-                    continue
-                if not m.startswith("@") and " " not in m and "http" not in m.lower():
-                    m = f"@{m}"
-                if m.lower() not in desc.lower():
-                    desc = f"{desc} {m}".strip()
-            for tag in [*required_hashtags, *audience_hashtags]:
-                t_raw = str(tag or "").strip()
-                if not t_raw:
-                    continue
-                # Auto-prefix '#' only for single-token hashtags; keep multi-word required phrases verbatim
-                t_fmt = t_raw if (t_raw.startswith("#") or " " in t_raw) else f"#{t_raw}"
-                if t_raw.lower() not in desc.lower() and t_fmt.lower() not in desc.lower():
-                    desc = f"{desc} {t_fmt}".strip()
+
+            title, desc = enforce_strict_tags_and_mentions(
+                title,
+                desc,
+                rules,
+                platform=primary_platform,
+                audience_hashtags=audience_hashtags,
+            )
+            item["title"] = title
             item["description"] = desc
 
-            # Mirror required + audience hashtags into YouTube tags list too
-            tags_list = [str(x).strip().lstrip("#") for x in (item.get("tags") or []) if str(x).strip()]
-            for tag in [*required_hashtags, *audience_hashtags]:
-                clean_t = str(tag or "").strip().lstrip("#")
-                if clean_t and clean_t.lower() not in {x.lower() for x in tags_list}:
-                    tags_list.append(clean_t)
+            # Mirror allowed hashtags into YouTube tags list (respecting forbidden hashtags)
+            forb_t_low = {str(x).strip().lower().lstrip("#") for x in forbidden_hashtags if str(x).strip()}
+            tags_list = [
+                str(x).strip().lstrip("#")
+                for x in (item.get("tags") or [])
+                if str(x).strip() and str(x).strip().lower().lstrip("#") not in forb_t_low
+            ]
+            if not forbid_hashtags:
+                for tag in [*required_hashtags, *audience_hashtags]:
+                    clean_t = str(tag or "").strip().lstrip("#")
+                    if clean_t and clean_t.lower() not in forb_t_low and clean_t.lower() not in {x.lower() for x in tags_list}:
+                        tags_list.append(clean_t)
             item["tags"] = tags_list[:15]
             all_candidates.append(item)
 

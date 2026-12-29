@@ -12,7 +12,7 @@
       <input id="cf-queue-autorefresh" type="checkbox" class="h-3.5 w-3.5 rounded bg-slate-950 border-slate-700" />
       Auto-refresh (15s)
     </label>
-    <a href="/queue" class="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-semibold text-slate-100 whitespace-nowrap transition">
+    <a href="/queue" class="cf-btn cf-btn-secondary">
       Refresh Status
     </a>
   </div>
@@ -20,20 +20,20 @@
 
 <!-- Worker Control Cards -->
 <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-  <div class="rounded-xl border border-slate-800 bg-slate-900/80 p-5">
+  <div class="cf-card rounded-2xl p-5">
     <div class="flex items-center justify-between gap-3">
       <div class="min-w-0">
         <div class="text-xs uppercase text-slate-400 font-semibold">Render Worker (1 clip at a time)</div>
         <div id="rw-task-label" class="text-base font-bold text-white mt-1 truncate">{{ render_status.current_task }}</div>
       </div>
-      <div class="flex gap-2.5 shrink-0">
+      <div class="flex gap-2 shrink-0">
         <form action="/api/workers/render/{{ 'resume' if render_status.paused else 'pause' }}" method="post">
-          <button type="submit" class="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-semibold text-white whitespace-nowrap transition">
+          <button type="submit" class="cf-btn cf-btn-secondary">
             {{ 'Resume' if render_status.paused else 'Pause' }}
           </button>
         </form>
         <form action="/api/workers/render/wake" method="post">
-          <button type="submit" class="px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-semibold text-white whitespace-nowrap shadow-sm transition">
+          <button type="submit" class="cf-btn cf-btn-primary">
             Wake Now
           </button>
         </form>
@@ -52,20 +52,20 @@
     </div>
   </div>
 
-  <div class="rounded-xl border border-slate-800 bg-slate-900/80 p-5 flex items-center justify-between gap-3">
+  <div class="cf-card rounded-2xl p-5 flex items-center justify-between gap-3">
     <div class="min-w-0">
       <div class="text-xs uppercase text-slate-400 font-semibold">Upload Worker (1 browser + 15–30m delay)</div>
       <div id="uw-task-label" class="text-base font-bold text-white mt-1 truncate">{{ upload_status.current_task }}</div>
     </div>
-    <div class="flex gap-2.5 shrink-0">
+    <div class="flex gap-2 shrink-0">
       <form action="/api/workers/upload/{{ 'resume' if upload_status.paused else 'pause' }}" method="post">
-        <button type="submit" class="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-semibold text-white whitespace-nowrap transition">
+        <button type="submit" class="cf-btn cf-btn-secondary">
           {{ 'Resume' if upload_status.paused else 'Pause' }}
         </button>
       </form>
       <form action="/api/workers/upload/wake" method="post">
-        <button type="submit" class="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold text-white whitespace-nowrap shadow-sm transition">
-          Trigger Next / Skip Cooldown
+        <button type="submit" class="cf-btn cf-btn-success">
+          Trigger Next
         </button>
       </form>
     </div>

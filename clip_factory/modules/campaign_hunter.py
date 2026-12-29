@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 from playwright.async_api import BrowserContext, Page, async_playwright
 
 from config import settings
-from modules.doc_parser import fetch_doc_text
+from modules.doc_parser import _shrink_image_bytes, fetch_doc_bundle, fetch_doc_text
 
 
 RPM_RE = re.compile(r"\$\s*([0-9]+(?:\.[0-9]+)?)\s*(?:/|per)\s*(?:1k|1,000|k)", re.I)
@@ -188,10 +188,13 @@ def _parse_money(raw_num: str, suffix: str | None) -> float:
 def parse_campaign_card_text(text: str, href: str) -> dict[str, Any] | None:
     """Parse RPM, budget, and platform eligibility from a Content Rewards card's visible text."""
     lower = text.lower()
-    if "youtube" not in lower and "shorts" not in lower and "yt" not in lower:
+    platforms: list[str] = []
+    if "youtube" in lower or "shorts" in lower or "yt" in lower:
+        platforms.append("youtube_shorts")
+    if "tiktok" in lower or "tik tok" in lower:
+        platforms.append("tiktok")
+    if not platforms:
         platforms = ["unknown"]
-    else:
-        platforms = ["youtube_shorts"]
 
     rpm_match = RPM_RE.search(text)
     rpm_usd = float(rpm_match.group(1)) if rpm_match else 0.0
@@ -229,7 +232,8 @@ def parse_campaign_card_text(text: str, href: str) -> dict[str, Any] | None:
 
 
 def passes_profitability_filter(campaign: dict[str, Any]) -> bool:
-    if "youtube_shorts" not in campaign.get("platforms", []):
+    plats = set(campaign.get("platforms", []))
+    if not (plats & {"youtube_shorts", "tiktok"}):
         return False
     if float(campaign.get("rpm_usd", 0.0)) < settings.min_rpm_usd:
         return False
@@ -483,24 +487,38 @@ async def _extract_platform_icons(page: Page) -> list[str]:
     return found
 
 
-async def _collect_page_links(page: Page) -> list[str]:
+async def _collect_labeled_links(page: Page) -> list[dict[str, str]]:
+    """Extract every clickable link along with its visible label and surrounding context."""
     try:
-        hrefs: list[str] = await page.eval_on_selector_all(
+        items: list[dict[str, str]] = await page.eval_on_selector_all(
             "a[href], [data-url], [data-href]",
-            """(els) => els.map(el => el.href || el.getAttribute('data-url') || el.getAttribute('data-href') || '')
-                          .filter(u => u && u.startsWith('http'))""",
+            """(els) => els.map(el => {
+                const url = el.href || el.getAttribute('data-url') || el.getAttribute('data-href') || '';
+                const label = (el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || '').trim().replace(/\\s+/g, ' ').slice(0, 120);
+                const parentTxt = (el.parentElement ? (el.parentElement.innerText || '') : '').trim().replace(/\\s+/g, ' ').slice(0, 180);
+                return { url, label: label || url, context: parentTxt || label };
+            }).filter(item => item.url && item.url.startsWith('http'))""",
         )
-        return hrefs
+        return items
     except Exception:
         return []
 
 
-async def _read_notion_page_via_playwright(context: BrowserContext, notion_url: str) -> tuple[str, list[str]]:
+async def _collect_page_links(page: Page) -> list[str]:
+    items = await _collect_labeled_links(page)
+    return [x["url"] for x in items]
+
+
+async def _read_notion_page_via_playwright(context: BrowserContext, notion_url: str) -> tuple[str, list[dict[str, str]], list[dict[str, Any]]]:
     """
     Open a Notion page (notion.site / notion.so) in Playwright, wait for JS blocks to render,
-    expand any collapsed toggles, and extract both the full rules text and all embedded links
-    (such as Google Drive footage folders/files, YouTube links, or Google Docs).
+    expand any collapsed toggles, and extract:
+      - full rules text
+      - labeled links [{label, url, context}]
+      - embedded reference images [{bytes, mime_type, size}] (up to 4)
     """
+    import httpx as _httpx
+
     n_page = await context.new_page()
     try:
         await n_page.goto(notion_url, wait_until="domcontentloaded", timeout=45_000)
@@ -525,7 +543,7 @@ async def _read_notion_page_via_playwright(context: BrowserContext, notion_url: 
         except Exception:
             pass
 
-        # Scroll down to trigger lazy-loaded Notion blocks
+        # Scroll down to trigger lazy-loaded Notion blocks & images
         for _ in range(3):
             try:
                 await n_page.mouse.wheel(0, 1400)
@@ -534,40 +552,99 @@ async def _read_notion_page_via_playwright(context: BrowserContext, notion_url: 
                 break
 
         text = (await n_page.inner_text("body") or "").strip()
-        hrefs = await _collect_page_links(n_page)
-        text_urls = re.findall(r"https?://[^\s<>\"'\)\]]+", text)
-        all_links = list(dict.fromkeys([u.rstrip(".,;:") for u in (hrefs + text_urls)]))
-        return text, all_links
+        labeled = await _collect_labeled_links(n_page)
+        seen_u = {x["url"].rstrip(".,;:") for x in labeled}
+        for u in re.findall(r"https?://[^\s<>\"'\)\]]+", text):
+            cu = u.rstrip(".,;:")
+            if cu not in seen_u:
+                seen_u.add(cu)
+                labeled.append({"label": cu, "url": cu, "context": cu})
+
+        # Extract embedded reference images (>= 160px) from the Notion page
+        notion_imgs: list[dict[str, Any]] = []
+        try:
+            img_srcs: list[str] = await n_page.eval_on_selector_all(
+                "img[src]",
+                """(imgs) => imgs.filter(im => (im.naturalWidth || im.width || 0) >= 160 && (im.naturalHeight || im.height || 0) >= 160)
+                                .map(im => im.src).filter(s => s && s.startsWith('http'))""",
+            )
+            async with _httpx.AsyncClient(follow_redirects=True, timeout=15.0) as ic:
+                for isrc in list(dict.fromkeys(img_srcs))[:5]:
+                    try:
+                        ir = await ic.get(isrc, headers={"User-Agent": "Mozilla/5.0 ClipFactory/1.0"})
+                        if ir.status_code == 200 and len(ir.content) > 4000:
+                            shrunk = _shrink_image_bytes(ir.content)
+                            if shrunk:
+                                notion_imgs.append({"bytes": shrunk[0], "mime_type": shrunk[1], "size": len(ir.content)})
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+        notion_imgs.sort(key=lambda x: x["size"], reverse=True)
+        return text, labeled, notion_imgs[:4]
     except Exception:
-        return "", []
+        return "", [], []
     finally:
         await n_page.close()
 
 
-async def _read_google_doc_via_playwright(context: BrowserContext, doc_url: str) -> str:
-    """Fallback: read an auth-gated Google Doc inside the same authenticated Playwright context."""
+async def _read_google_doc_via_playwright(context: BrowserContext, doc_url: str) -> dict[str, Any]:
+    """Fallback: read an auth-gated Google Doc inside the same authenticated Playwright context (HTML first to preserve hyperlinks & images)."""
+    from bs4 import BeautifulSoup
+    import base64
+    from modules.doc_parser import _unwrap_google_redirect
+
     doc_page = await context.new_page()
     try:
         match = re.search(r"docs\.google\.com/document/d/([a-zA-Z0-9_-]+)", doc_url)
         export_url = (
-            f"https://docs.google.com/document/d/{match.group(1)}/export?format=txt"
+            f"https://docs.google.com/document/d/{match.group(1)}/export?format=html"
             if match
             else doc_url
         )
         resp = await doc_page.goto(export_url, wait_until="domcontentloaded", timeout=30_000)
         if resp and resp.ok and "accounts.google.com" not in (doc_page.url or ""):
-            txt = (await doc_page.inner_text("body") or "").strip()
+            html_body = await doc_page.content()
+            soup = BeautifulSoup(html_body, "html.parser")
+            for tag in soup(["script", "style"]):
+                tag.decompose()
+            imgs: list[dict[str, Any]] = []
+            for img in soup.find_all("img"):
+                src = str(img.get("src") or "")
+                if src.startswith("data:image/") and ";base64," in src:
+                    try:
+                        rb = base64.b64decode(src.split(";base64,", 1)[1])
+                        sh = _shrink_image_bytes(rb)
+                        if sh:
+                            imgs.append({"bytes": sh[0], "mime_type": sh[1], "size": len(rb)})
+                    except Exception:
+                        pass
+            labeled: list[dict[str, str]] = []
+            for a in soup.find_all("a", href=True):
+                href = _unwrap_google_redirect(str(a["href"])).rstrip(".,;:")
+                if not href.startswith(("http://", "https://")):
+                    continue
+                lbl = a.get_text(" ", strip=True)
+                ptxt = a.parent.get_text(" ", strip=True)[:180] if a.parent else lbl
+                labeled.append({"label": lbl or href, "url": href, "context": ptxt})
+                if lbl and href not in lbl:
+                    a.string = f"{lbl} ({href})"
+            txt = "\n".join(ln.strip() for ln in soup.get_text("\n").splitlines() if ln.strip())
             if len(txt) > 30:
-                return txt
+                imgs.sort(key=lambda x: x["size"], reverse=True)
+                return {"text": txt, "labeled_links": labeled, "images": imgs[:4]}
 
-        # If export redirect failed, open the normal doc view and read visible text
         await doc_page.goto(doc_url, wait_until="domcontentloaded", timeout=30_000)
         await doc_page.wait_for_timeout(3000)
         if "accounts.google.com" in (doc_page.url or ""):
-            return ""
-        return (await doc_page.inner_text("body") or "").strip()
+            return {"text": "", "labeled_links": [], "images": []}
+        return {
+            "text": (await doc_page.inner_text("body") or "").strip(),
+            "labeled_links": await _collect_labeled_links(doc_page),
+            "images": [],
+        }
     except Exception:
-        return ""
+        return {"text": "", "labeled_links": [], "images": []}
     finally:
         await doc_page.close()
 
@@ -587,8 +664,25 @@ async def scrape_campaign_url(campaign_url: str) -> dict[str, Any]:
 
     all_text_sections: list[str] = []
     all_hrefs: list[str] = []
+    all_labeled_links: list[dict[str, str]] = []
+    all_doc_images: list[dict[str, Any]] = []
+    seen_labeled_urls: set[str] = set()
     doc_text = ""
     doc_warning = ""
+
+    def _add_labeled(items: list[dict[str, str]], origin_url: str = "") -> None:
+        for it in items or []:
+            u = str(it.get("url") or "").strip().rstrip(".,;:")
+            if not _is_useful_external_link(u, origin_url):
+                continue
+            if u not in seen_labeled_urls:
+                seen_labeled_urls.add(u)
+                all_labeled_links.append({
+                    "label": str(it.get("label") or u).strip(),
+                    "url": u,
+                    "context": str(it.get("context") or it.get("label") or u).strip(),
+                })
+            all_hrefs.append(u)
 
     async with async_playwright() as p:
         context = await _launch_cr_context(p, headless=settings.playwright_headless)
@@ -613,7 +707,7 @@ async def scrape_campaign_url(campaign_url: str) -> dict[str, Any]:
             page_title = (await page.title() or "").strip()
             base_text = (await page.inner_text("body") or "").strip()
             all_text_sections.append(base_text)
-            all_hrefs.extend(await _collect_page_links(page))
+            _add_labeled(await _collect_labeled_links(page), target_url)
 
             # Scrape Allowed Platforms from BOTH payout cards and top metadata bar icons
             platform_payouts = await _extract_platform_payout_cards(page)
@@ -644,7 +738,7 @@ async def scrape_campaign_url(campaign_url: str) -> dict[str, Any]:
                         tab_text = (await page.inner_text("body") or "").strip()
                         if tab_text and tab_text not in all_text_sections:
                             all_text_sections.append(tab_text)
-                        all_hrefs.extend(await _collect_page_links(page))
+                        _add_labeled(await _collect_labeled_links(page), target_url)
                         # Also pick up payout cards if revealed inside a tab
                         more_payouts = await _extract_platform_payout_cards(page)
                         for p_name, p_vals in more_payouts.items():
@@ -675,9 +769,11 @@ async def scrape_campaign_url(campaign_url: str) -> dict[str, Any]:
                 low = u.lower()
                 if (
                     "docs.google.com/document/d/" in low
+                    or "docs.google.com/spreadsheets/d/" in low
                     or "notion.site/" in low
                     or "notion.so/" in low
                     or "notion.com/" in low
+                    or low.split("?")[0].endswith(".pdf")
                 ):
                     if u not in seen_doc:
                         seen_doc.add(u)
@@ -708,11 +804,14 @@ async def scrape_campaign_url(campaign_url: str) -> dict[str, Any]:
             for d_url in doc_urls[:3]:
                 low_d = d_url.lower()
                 if "notion.site/" in low_d or "notion.so/" in low_d or "notion.com/" in low_d:
-                    n_text, n_links = await _read_notion_page_via_playwright(context, d_url)
+                    n_text, n_labeled, n_imgs = await _read_notion_page_via_playwright(context, d_url)
                     if n_text:
                         doc_text_parts.append(f"=== NOTION PAGE ({d_url}) ===\n{n_text}")
                     else:
                         doc_warning = "Linked Notion page could not be read (may require login); audited using campaign page text."
+                    _add_labeled(n_labeled, d_url)
+                    all_doc_images.extend(n_imgs)
+                    n_links = [x["url"] for x in n_labeled]
                     _harvest_links(n_links, d_url)
                     # Follow any nested Google Docs inside the Notion page
                     for nl in n_links:
@@ -720,31 +819,50 @@ async def scrape_campaign_url(campaign_url: str) -> dict[str, Any]:
                         if "docs.google.com/document/d/" in low_nl and nl not in seen_doc:
                             seen_doc.add(nl)
                             try:
-                                nested_txt = await fetch_doc_text(nl)
+                                nested_bundle = await fetch_doc_bundle(nl)
+                                nested_txt = str(nested_bundle.get("text") or "")
                                 if not nested_txt or "accounts.google.com" in nested_txt.lower():
-                                    nested_txt = await _read_google_doc_via_playwright(context, nl)
+                                    nested_bundle = await _read_google_doc_via_playwright(context, nl)
+                                    nested_txt = str(nested_bundle.get("text") or "")
                                 if nested_txt:
                                     doc_text_parts.append(f"=== LINKED GOOGLE DOC ({nl}) ===\n{nested_txt}")
-                                    _harvest_links(re.findall(r"https?://[^\s<>\"'\)\]]+", nested_txt), nl)
+                                    _add_labeled(nested_bundle.get("labeled_links") or [], nl)
+                                    all_doc_images.extend(nested_bundle.get("images") or [])
+                                    _harvest_links(
+                                        [x["url"] for x in (nested_bundle.get("labeled_links") or [])]
+                                        + re.findall(r"https?://[^\s<>\"'\)\]]+", nested_txt),
+                                        nl,
+                                    )
                             except Exception:
                                 pass
                 else:
-                    g_text = ""
+                    g_bundle: dict[str, Any] = {"text": "", "labeled_links": [], "images": []}
                     try:
-                        g_text = await fetch_doc_text(d_url)
+                        g_bundle = await fetch_doc_bundle(d_url)
                     except Exception:
-                        g_text = ""
+                        g_bundle = {"text": "", "labeled_links": [], "images": []}
 
+                    g_text = str(g_bundle.get("text") or "")
                     # If public export failed or returned a Google sign-in page, read inside authenticated Playwright context
                     if not g_text or "accounts.google.com" in g_text.lower() or "sign in" in g_text[:200].lower():
-                        pw_doc_text = await _read_google_doc_via_playwright(context, d_url)
-                        if pw_doc_text:
-                            g_text = pw_doc_text
+                        pw_bundle = await _read_google_doc_via_playwright(context, d_url)
+                        if pw_bundle.get("text"):
+                            g_bundle = pw_bundle
+                            g_text = str(g_bundle.get("text") or "")
                         elif not g_text:
                             doc_warning = "Linked Google Doc requires separate Google login; audited using campaign page text."
                     if g_text:
                         doc_text_parts.append(g_text)
-                        _harvest_links(re.findall(r"https?://[^\s<>\"'\)\]]+", g_text), d_url)
+                        _add_labeled(g_bundle.get("labeled_links") or [], d_url)
+                        all_doc_images.extend(g_bundle.get("images") or [])
+                        _harvest_links(
+                            [x["url"] for x in (g_bundle.get("labeled_links") or [])]
+                            + re.findall(r"https?://[^\s<>\"'\)\]]+", g_text),
+                            d_url,
+                        )
+
+            all_doc_images.sort(key=lambda x: x.get("size", 0), reverse=True)
+            all_doc_images = all_doc_images[:4]
 
             if all_doc_discovered_links:
                 doc_text_parts.append(
@@ -768,6 +886,8 @@ async def scrape_campaign_url(campaign_url: str) -> dict[str, Any]:
         "doc_text": doc_text,
         "doc_warning": doc_warning,
         "source_media_urls": footage_urls,
+        "labeled_links": all_labeled_links,
+        "doc_images": all_doc_images,
         "allowed_platforms": allowed_platforms,
         "platform_payouts": platform_payouts,
         "youtube_rpm_usd": float(yt_payout.get("rpm_usd") or 0.0),

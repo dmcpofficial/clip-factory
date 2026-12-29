@@ -19,6 +19,10 @@ async def init_db() -> None:
     settings.ensure_directories()
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
     async with aiosqlite.connect(settings.db_path) as db:
+        # Enable WAL mode + busy timeout for zero-lock concurrent web + render + upload worker access
+        await db.execute("PRAGMA journal_mode=WAL")
+        await db.execute("PRAGMA synchronous=NORMAL")
+        await db.execute("PRAGMA busy_timeout=15000")
         await db.executescript(schema_sql)
         # Safe additive migrations for existing DBs
         cursor = await db.execute("PRAGMA table_info(campaigns)")
@@ -31,6 +35,14 @@ async def init_db() -> None:
         ch_cols = {row[1] for row in await ch_cursor.fetchall()}
         if "platform" not in ch_cols:
             await db.execute("ALTER TABLE channels ADD COLUMN platform TEXT NOT NULL DEFAULT 'youtube'")
+        cl_cursor = await db.execute("PRAGMA table_info(clips)")
+        cl_cols = {row[1] for row in await cl_cursor.fetchall()}
+        if "target_platform" not in cl_cols:
+            await db.execute("ALTER TABLE clips ADD COLUMN target_platform TEXT NOT NULL DEFAULT ''")
+        sv_cursor = await db.execute("PRAGMA table_info(source_videos)")
+        sv_cols = {row[1] for row in await sv_cursor.fetchall()}
+        if "manual_options_json" not in sv_cols:
+            await db.execute("ALTER TABLE source_videos ADD COLUMN manual_options_json TEXT NOT NULL DEFAULT '{}'")
         # Recover any in-flight jobs that were interrupted by an unexpected server restart
         await db.execute("UPDATE source_videos SET status = 'pending' WHERE status IN ('downloading', 'transcribing')")
         await db.execute("UPDATE clips SET status = 'planned' WHERE status = 'rendering'")
@@ -62,9 +74,10 @@ async def init_db() -> None:
 
 @asynccontextmanager
 async def get_db() -> AsyncIterator[aiosqlite.Connection]:
-    db = await aiosqlite.connect(settings.db_path)
+    db = await aiosqlite.connect(settings.db_path, timeout=15.0)
     db.row_factory = aiosqlite.Row
     await db.execute("PRAGMA foreign_keys = ON")
+    await db.execute("PRAGMA busy_timeout = 15000")
     try:
         yield db
     finally:
@@ -72,9 +85,10 @@ async def get_db() -> AsyncIterator[aiosqlite.Connection]:
 
 
 def get_sync_db() -> sqlite3.Connection:
-    conn = sqlite3.connect(settings.db_path)
+    conn = sqlite3.connect(settings.db_path, timeout=15.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 15000")
     return conn
 
 

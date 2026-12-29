@@ -4,7 +4,7 @@ PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS channels (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     slot_code TEXT NOT NULL UNIQUE,          -- e.g. ch_01 .. ch_30
-    platform TEXT NOT NULL DEFAULT 'youtube', -- youtube | tiktok
+    platform TEXT NOT NULL DEFAULT 'youtube', -- youtube | tiktok | both
     name TEXT NOT NULL,
     niche TEXT DEFAULT '',
     profile_dir TEXT NOT NULL,
@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS clips (
     campaign_id INTEGER NOT NULL,
     source_video_id INTEGER NOT NULL,
     channel_id INTEGER DEFAULT NULL,
+    target_platform TEXT NOT NULL DEFAULT '', -- youtube | tiktok (empty = infer from channel)
     title TEXT NOT NULL,
     description TEXT DEFAULT '',
     tags_json TEXT NOT NULL DEFAULT '[]',

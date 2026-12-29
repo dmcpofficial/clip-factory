@@ -3,10 +3,12 @@ from __future__ import annotations
 import asyncio
 import random
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from config import settings
 from db.database import fetch_all_dicts, fetch_one_dict, get_channel_uploads_today, get_db, log_job, safe_json_loads
+from modules.ai_planner import enforce_strict_tags_and_mentions
 from modules.cr_submitter import submit_clip_to_content_rewards
 from modules.downloader import cleanup_raw_video
 from modules.tiktok_uploader import upload_short_to_tiktok
@@ -93,21 +95,35 @@ class UploadWorker:
         db,
         preferred_channel_id: int | None,
         allowed_platforms: list[str] | None = None,
+        target_platform: str = "",
     ) -> dict[str, Any] | None:
+        tp_low = (target_platform or "").strip().lower()
+        allowed_low = {str(p).strip().lower() for p in (allowed_platforms or []) if str(p).strip()}
+        if tp_low in ("youtube", "tiktok"):
+            required_plats = {tp_low}
+        elif allowed_low & {"youtube", "tiktok"}:
+            required_plats = allowed_low & {"youtube", "tiktok"}
+        else:
+            required_plats = {"youtube", "tiktok"}
+
         if preferred_channel_id is not None:
             ch = await fetch_one_dict(db, "SELECT * FROM channels WHERE id = ? AND is_active = 1", (preferred_channel_id,))
             if ch:
+                ch_plat = str(ch.get("platform") or "youtube").strip().lower()
+                ch_plats = {"youtube", "tiktok"} if ch_plat == "both" else {ch_plat}
+                if not (ch_plats & required_plats):
+                    return None
                 used = await get_channel_uploads_today(db, int(ch["id"]))
                 if used < int(ch["daily_limit"]):
                     return ch
                 return None
 
-        allowed_low = {str(p).strip().lower() for p in (allowed_platforms or []) if str(p).strip()}
         channels = await fetch_all_dicts(db, "SELECT * FROM channels WHERE is_active = 1 ORDER BY id ASC")
         eligible: list[tuple[int, dict[str, Any]]] = []
         for ch in channels:
             ch_plat = str(ch.get("platform") or "youtube").strip().lower()
-            if allowed_low and ch_plat not in allowed_low:
+            ch_plats = {"youtube", "tiktok"} if ch_plat == "both" else {ch_plat}
+            if not (ch_plats & required_plats):
                 continue
             used = await get_channel_uploads_today(db, int(ch["id"]))
             if used < int(ch["daily_limit"]):
@@ -126,7 +142,8 @@ class UploadWorker:
             candidates = await fetch_all_dicts(
                 db,
                 """
-                SELECT cl.*, c.platform_url AS campaign_url, c.status AS campaign_status, c.allowed_platforms AS campaign_platforms
+                SELECT cl.*, c.platform_url AS campaign_url, c.status AS campaign_status,
+                       c.allowed_platforms AS campaign_platforms, c.rules_json AS campaign_rules_json
                 FROM clips cl
                 JOIN campaigns c ON c.id = cl.campaign_id
                 WHERE cl.status = 'approved'
@@ -142,7 +159,12 @@ class UploadWorker:
             chosen_channel = None
             for cand in candidates:
                 camp_plats = safe_json_loads(cand.get("campaign_platforms"), [])
-                ch = await self._pick_eligible_channel(db, cand.get("channel_id"), allowed_platforms=camp_plats)
+                ch = await self._pick_eligible_channel(
+                    db,
+                    cand.get("channel_id"),
+                    allowed_platforms=camp_plats,
+                    target_platform=str(cand.get("target_platform") or ""),
+                )
                 if ch is not None:
                     chosen_clip = cand
                     chosen_channel = ch
@@ -165,7 +187,51 @@ class UploadWorker:
             await db.commit()
 
         try:
-            ch_platform = str(chosen_channel.get("platform") or "youtube").strip().lower()
+            # Resolve exact upload platform respecting explicit choice, campaign allowed platforms, and channel capability
+            explicit_plat = str(chosen_clip.get("target_platform") or "").strip().lower()
+            ch_plat_raw = str(chosen_channel.get("platform") or "youtube").strip().lower()
+            camp_plats_low = {
+                str(p).strip().lower()
+                for p in safe_json_loads(chosen_clip.get("campaign_platforms"), [])
+                if str(p).strip()
+            }
+            if "tiktok" in camp_plats_low and "youtube" not in camp_plats_low:
+                ch_platform = "tiktok"
+            elif "youtube" in camp_plats_low and "tiktok" not in camp_plats_low:
+                ch_platform = "youtube"
+            elif explicit_plat in ("youtube", "tiktok"):
+                ch_platform = explicit_plat
+            elif ch_plat_raw == "tiktok":
+                ch_platform = "tiktok"
+            else:
+                ch_platform = "youtube"
+
+            # Guard: detect if user already has this channel's Chrome login window open (avoids cryptic Playwright crash)
+            lock_file = Path(chosen_channel["profile_dir"]) / "SingletonLock"
+            if lock_file.exists():
+                try:
+                    import subprocess as _sp
+                    chk = _sp.run(
+                        [
+                            "powershell",
+                            "-NoProfile",
+                            "-Command",
+                            f"(Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | Where-Object {{ $_.CommandLine -like '*{chosen_channel['slot_code']}*' }}).Count",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=4,
+                    )
+                    if int((chk.stdout or "0").strip() or "0") > 0:
+                        raise RuntimeError(
+                            f"Chrome login browser for {chosen_channel['slot_code']} is currently open. "
+                            "Close that Chrome window first, then click Retry Upload."
+                        )
+                except RuntimeError:
+                    raise
+                except Exception:
+                    pass
+
             plat_label = "TikTok" if ch_platform == "tiktok" else "YouTube"
             self.current_task = f"Uploading clip #{clip_id} to {chosen_channel['slot_code']} ({plat_label})"
             await log_job(
@@ -175,12 +241,21 @@ class UploadWorker:
                 ref_id=clip_id,
             )
 
+            # Strictly enforce campaign @mention and #hashtag rules for the exact target platform right before upload!
+            camp_rules = safe_json_loads(chosen_clip.get("campaign_rules_json"), {})
+            upload_title, upload_desc = enforce_strict_tags_and_mentions(
+                str(chosen_clip.get("title") or ""),
+                str(chosen_clip.get("description") or ""),
+                camp_rules,
+                platform=ch_platform,
+            )
+
             uploader_fn = upload_short_to_tiktok if ch_platform == "tiktok" else upload_short_to_youtube
             youtube_url = await uploader_fn(
                 profile_dir=chosen_channel["profile_dir"],
                 video_path=chosen_clip["rendered_path"],
-                title=chosen_clip["title"],
-                description=chosen_clip.get("description", ""),
+                title=upload_title,
+                description=upload_desc,
                 proxy_url=chosen_channel.get("proxy_url") or None,
             )
 
@@ -202,8 +277,41 @@ class UploadWorker:
 
             await log_job("upload_worker", "upload_done", f"Uploaded clip #{clip_id}: {youtube_url}", ref_id=clip_id)
 
-            # Immediately submit to Content Rewards within the 30-minute rule
-            # Isolated try/except so a CR submission hiccup NEVER overwrites a successful YouTube upload as 'failed'
+            # Manual Freestyle clips have no Content Rewards campaign — finish cleanly after upload!
+            if str(chosen_clip.get("campaign_url") or "").startswith("manual://"):
+                async with get_db() as db:
+                    await db.execute(
+                        "UPDATE clips SET submission_status = 'manual_freestyle', updated_at = datetime('now') WHERE id = ?",
+                        (clip_id,),
+                    )
+                    await db.commit()
+                await log_job(
+                    "upload_worker",
+                    "manual_clip_uploaded",
+                    f"Manual Freestyle clip #{clip_id} uploaded cleanly ({youtube_url})",
+                    ref_id=clip_id,
+                )
+                return True
+
+            # Manual Submit Mode (default): skip brittle CR auto-submit; mark ready for 1-click manual submit!
+            if not settings.auto_submit_to_cr:
+                is_generic_tt = "tiktokstudio/content" in (youtube_url or "").lower()
+                sub_state = "manual_submit_needs_link" if is_generic_tt else "ready_for_manual_submit"
+                async with get_db() as db:
+                    await db.execute(
+                        "UPDATE clips SET submission_status = ?, updated_at = datetime('now') WHERE id = ?",
+                        (sub_state, clip_id),
+                    )
+                    await db.commit()
+                await log_job(
+                    "upload_worker",
+                    "manual_submit_ready",
+                    f"Clip #{clip_id} uploaded — ready for manual CR submission ({youtube_url})",
+                    ref_id=clip_id,
+                )
+                return True
+
+            # Optional Auto-Submit Mode (only if AUTO_SUBMIT_TO_CR=true in .env)
             self.current_task = f"Submitting clip #{clip_id} to Content Rewards"
             try:
                 sub_result = await submit_clip_to_content_rewards(

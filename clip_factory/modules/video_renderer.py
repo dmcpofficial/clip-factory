@@ -11,6 +11,7 @@ import numpy as np
 
 from config import detect_video_encoder, settings
 from modules.broll_fetcher import prepare_broll_overlays, prepare_popup_overlays
+from modules.downloader import find_campaign_folder_assets
 from modules.speaker_tracker import ActiveSpeakerTracker, evaluate_zoom_factor
 from modules.subtitle_builder import build_animated_ass, extract_caption_emoji_cues
 
@@ -105,6 +106,112 @@ def _crop_frame_split_9_16(
     bot_panel = _crop_frame_9_16(right_half, right_local_x, ry, 1.0, out_w, panel_bot_h)
     divider = np.full((divider_h, out_w, 3), 24, dtype=np.uint8)
     return np.vstack([top_panel, divider, bot_panel])
+
+
+def _crop_frame_letterbox_black(
+    frame: np.ndarray,
+    center_x: float,
+    center_y: float,
+    zoom: float,
+    out_w: int,
+    out_h: int,
+    *,
+    square: bool = True,
+) -> tuple[np.ndarray, int, int]:
+    """
+    Place a crisp 1:1 square or 16:9 widescreen video inside 1080x1920 with PLAIN BLACK BARS
+    (NEVER blurred background — required by many clipping briefs like The 2nd Opinion!).
+    Returns (canvas_1080x1920, box_top_y, box_height).
+    """
+    src_h, src_w = frame.shape[:2]
+    canvas = np.zeros((out_h, out_w, 3), dtype=np.uint8)
+    if square:
+        box_h = out_w  # 1080x1080 square
+        crop_side = max(64, int(round(min(src_w, src_h) / max(1.0, zoom))))
+        cx_px = int(round(center_x * src_w))
+        cy_px = int(round(center_y * src_h))
+        x1 = max(0, min(src_w - crop_side, cx_px - crop_side // 2))
+        y1 = max(0, min(src_h - crop_side, cy_px - crop_side // 2))
+        patch = cv2.resize(frame[y1 : y1 + crop_side, x1 : x1 + crop_side], (out_w, box_h), interpolation=cv2.INTER_LINEAR)
+    else:
+        aspect = src_w / max(1, src_h)
+        box_h = max(360, min(out_h - 320, int(round(out_w / max(1.2, aspect)))))
+        z = max(1.0, zoom)
+        cw = max(64, int(round(src_w / z)))
+        ch = max(64, int(round(src_h / z)))
+        x1 = max(0, min(src_w - cw, int(round(center_x * src_w)) - cw // 2))
+        y1 = max(0, min(src_h - ch, int(round(center_y * src_h)) - ch // 2))
+        patch = cv2.resize(frame[y1 : y1 + ch, x1 : x1 + cw], (out_w, box_h), interpolation=cv2.INTER_LINEAR)
+
+    # Center slightly upper-middle so bottom captions have clean black breathing room above phone UI
+    top_y = max(180, (out_h - box_h) // 2 - 40)
+    canvas[top_y : top_y + box_h, 0:out_w] = patch
+    return canvas, top_y, box_h
+
+
+def _compute_speech_time_map(
+    transcript_path: Path,
+    start_sec: float,
+    end_sec: float,
+    *,
+    min_gap_to_trim: float = 0.65,
+    keep_pause_sec: float = 0.18,
+    min_final_duration: float = 15.0,
+) -> tuple[list[tuple[float, float, float]] | None, float]:
+    """
+    Build a frame-accurate dead-air jump-cut map [(orig_rel_start, orig_rel_end, new_rel_start), ...]
+    by compressing internal pauses > 0.58s down to 0.18s (OpusClip/Submagic pacing).
+    Returns (None, orig_duration) if < 0.8s would be saved or if trimming would drop below min_final_duration.
+    """
+    orig_dur = max(1.0, end_sec - start_sec)
+    if not transcript_path.exists():
+        return None, orig_dur
+    try:
+        import json as _json
+        words = _json.loads(transcript_path.read_text(encoding="utf-8")).get("words") or []
+    except Exception:
+        return None, orig_dur
+
+    rel_words: list[tuple[float, float]] = []
+    for w in words:
+        ws = float(w.get("start", 0.0))
+        we = float(w.get("end", 0.0))
+        if we <= start_sec or ws >= end_sec:
+            continue
+        rel_words.append((max(0.0, ws - start_sec), min(orig_dur, we - start_sec)))
+    if len(rel_words) < 6:
+        return None, orig_dur
+
+    # Merge adjacent speech spans whenever gap <= min_gap_to_trim
+    pad = keep_pause_sec * 0.5
+    spans: list[list[float]] = [[max(0.0, rel_words[0][0] - pad), min(orig_dur, rel_words[0][1] + pad)]]
+    for ws, we in rel_words[1:]:
+        s = max(0.0, ws - pad)
+        e = min(orig_dur, we + pad)
+        if s <= spans[-1][1] + (min_gap_to_trim - keep_pause_sec):
+            spans[-1][1] = max(spans[-1][1], e)
+        else:
+            spans.append([s, e])
+    # Always preserve clean clip start & end tails
+    spans[0][0] = 0.0
+    spans[-1][1] = orig_dur
+
+    if len(spans) <= 1 or len(spans) > 24:
+        return None, orig_dur
+
+    new_dur = sum(e - s for s, e in spans)
+    saved = orig_dur - new_dur
+    if saved < 0.8 or new_dur < min_final_duration:
+        return None, orig_dur
+
+    time_map: list[tuple[float, float, float]] = []
+    cursor = 0.0
+    for s, e in spans:
+        if (e - s) < 0.12:
+            continue
+        time_map.append((round(s, 3), round(e, 3), round(cursor, 3)))
+        cursor += (e - s)
+    return (time_map, round(cursor, 3)) if len(time_map) >= 2 else (None, orig_dur)
 
 
 def _apply_broll_overlay(
@@ -449,17 +556,191 @@ def _apply_caption_emoji(
     return result
 
 
+def _remove_logo_background(im_rgba):
+    """
+    Remove solid/near-solid outer background from opaque logo images (JPG/WEBP/opaque PNG)
+    using border-connected flood-fill + soft anti-aliased edge feathering.
+    If the image already has genuine transparency along its border, returns it unchanged.
+    """
+    from PIL import Image
+
+    arr = np.array(im_rgba, dtype=np.uint8)
+    h, w = arr.shape[:2]
+    if h < 4 or w < 4:
+        return im_rgba
+
+    # Collect border pixels (top/bottom rows + left/right columns)
+    border_rgba = np.concatenate([arr[0, :, :], arr[-1, :, :], arr[:, 0, :], arr[:, -1, :]], axis=0)
+    # If the logo already has a transparent background (>= 15% of border pixels are transparent), keep it as-is
+    if float(np.mean(border_rgba[:, 3] < 200)) >= 0.15:
+        return im_rgba
+
+    # Estimate dominant background color from the 4 corners + median of opaque border pixels
+    opaque_border_rgb = border_rgba[border_rgba[:, 3] >= 200][:, :3]
+    if len(opaque_border_rgb) == 0:
+        return im_rgba
+    bg_rgb = np.median(opaque_border_rgb, axis=0).astype(np.float32)
+
+    # Check if the border is actually a uniform/near-uniform background (avoid nuking full-bleed photos)
+    border_dist = np.linalg.norm(opaque_border_rgb.astype(np.float32) - bg_rgb, axis=1)
+    if float(np.mean(border_dist <= 45.0)) < 0.60:
+        return im_rgba
+
+    rgb = arr[:, :, :3].astype(np.float32)
+    r_ch, g_ch, b_ch = rgb[:, :, 0], rgb[:, :, 1], rgb[:, :, 2]
+
+    # Detect chroma-key green screen background (e.g. #00FF00 / #00B140 studio green)
+    is_green_screen = (bg_rgb[1] >= 120.0) and (bg_rgb[1] > bg_rgb[0] + 40.0) and (bg_rgb[1] > bg_rgb[2] + 40.0)
+
+    if is_green_screen:
+        # Chroma-key green screen removal: removes outer AND enclosed green-screen cutouts + despills green fringe!
+        green_excess = g_ch - np.maximum(r_ch, b_ch)
+        bg_mask = (green_excess >= 42.0) & (g_ch >= 85.0)
+        fringe = (~bg_mask) & (green_excess >= 14.0) & (g_ch >= 55.0)
+
+        new_alpha = arr[:, :, 3].astype(np.float32)
+        new_alpha[bg_mask] = 0.0
+        if np.any(fringe):
+            ramp = np.clip(1.0 - ((green_excess[fringe] - 14.0) / 28.0), 0.0, 1.0)
+            new_alpha[fringe] = new_alpha[fringe] * ramp
+
+        # Despill: clamp green channel on surviving edge pixels so ZERO green halo remains
+        out = arr.copy()
+        spill_mask = (~bg_mask) & (green_excess > 8.0)
+        if np.any(spill_mask):
+            max_rb = np.maximum(r_ch[spill_mask], b_ch[spill_mask])
+            out_g = out[:, :, 1].astype(np.float32)
+            out_g[spill_mask] = np.minimum(out_g[spill_mask], max_rb + 6.0)
+            out[:, :, 1] = np.clip(out_g, 0, 255).astype(np.uint8)
+
+        new_alpha = cv2.GaussianBlur(new_alpha, (3, 3), 0.5)
+        new_alpha[bg_mask] = 0.0
+        out[:, :, 3] = np.clip(new_alpha, 0, 255).astype(np.uint8)
+        return Image.fromarray(out, mode="RGBA")
+
+    dist = np.linalg.norm(rgb - bg_rgb, axis=2)
+
+    # Border-connected flood-fill mask so interior details matching bg color are preserved
+    bg_candidate = (dist <= 36.0).astype(np.uint8)
+    num_labels, labels = cv2.connectedComponents(bg_candidate, connectivity=8)
+    edge_labels = set(np.unique(labels[0, :]).tolist())
+    edge_labels.update(np.unique(labels[-1, :]).tolist())
+    edge_labels.update(np.unique(labels[:, 0]).tolist())
+    edge_labels.update(np.unique(labels[:, -1]).tolist())
+    edge_labels.discard(0)
+
+    if not edge_labels:
+        return im_rgba
+
+    bg_mask = np.isin(labels, list(edge_labels))
+    # Soft feather fringe: pixels immediately adjacent to bg_mask within a slightly wider color tolerance
+    dilated = cv2.dilate(bg_mask.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=1).astype(bool)
+    fringe = dilated & (~bg_mask) & (dist <= 62.0)
+
+    new_alpha = arr[:, :, 3].astype(np.float32)
+    new_alpha[bg_mask] = 0.0
+    if np.any(fringe):
+        # Smooth ramp from 0 at dist=36 to original alpha at dist=62
+        ramp = np.clip((dist[fringe] - 36.0) / 26.0, 0.0, 1.0)
+        new_alpha[fringe] = new_alpha[fringe] * ramp
+
+    # Light 1px alpha smoothing to remove jagged edges without hurting crispness
+    new_alpha = cv2.GaussianBlur(new_alpha, (3, 3), 0.55)
+    new_alpha[bg_mask] = 0.0
+
+    out = arr.copy()
+    out[:, :, 3] = np.clip(new_alpha, 0, 255).astype(np.uint8)
+    return Image.fromarray(out, mode="RGBA")
+
+
+def _prerender_corner_logo(
+    logo_path: str | Path,
+    max_w: int = 165,
+    max_h: int = 110,
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """
+    Load a campaign brand logo image (PNG/JPG/WEBP), automatically remove solid outer backgrounds
+    if opaque, trim transparent margins, resize to a clean small corner size (<= 165x110 px on 1080x1920),
+    and add a soft drop shadow for legibility.
+    Returns (bgr_image, alpha_mask_float32) or None.
+    """
+    p = Path(logo_path)
+    if not p.exists():
+        return None
+    try:
+        from PIL import Image, ImageFilter
+
+        im = Image.open(p).convert("RGBA")
+        im = _remove_logo_background(im)
+        bbox = im.getbbox()
+        if bbox:
+            im = im.crop(bbox)
+        im.thumbnail((max_w, max_h), Image.Resampling.LANCZOS)
+
+        pad = 8
+        cw, ch = im.width + pad * 2, im.height + pad * 2
+        canvas = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+
+        # Subtle dark drop shadow so white or dark logos remain crisp on any background
+        sh_alpha = im.split()[3].point(lambda a: int(a * 0.45))
+        shadow = Image.new("RGBA", im.size, (0, 0, 0, 0))
+        shadow.putalpha(sh_alpha)
+        sh_layer = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+        sh_layer.paste(shadow, (pad, pad + 3))
+        sh_layer = sh_layer.filter(ImageFilter.GaussianBlur(radius=3))
+
+        canvas = Image.alpha_composite(canvas, sh_layer)
+        canvas.paste(im, (pad, pad), im)
+
+        arr = np.array(canvas)
+        bgr = cv2.cvtColor(arr[:, :, :3], cv2.COLOR_RGB2BGR)
+        alpha = (arr[:, :, 3:4].astype(np.float32) / 255.0)
+        return bgr, alpha
+    except Exception:
+        return None
+
+
+def _apply_corner_logo(
+    frame: np.ndarray,
+    logo_bgr: np.ndarray,
+    logo_alpha: np.ndarray,
+    opacity: float = 0.88,
+    position: str = "top_right",
+    top_safe_y: int = 175,
+) -> np.ndarray:
+    """
+    Composite a small brand logo/watermark cleanly in the universal Shorts/TikTok corner safe zone
+    (default y=175 clears top status/search bars; letterbox mode aligns cleanly to the video frame).
+    """
+    out_h, out_w = frame.shape[:2]
+    lh, lw = logo_bgr.shape[:2]
+    pos = (position or "top_right").strip().lower()
+    if pos == "top_left":
+        x0, y0 = 42, top_safe_y
+    elif pos == "bottom_left":
+        x0, y0 = 42, max(top_safe_y, out_h - lh - 260)
+    elif pos == "bottom_right":
+        x0, y0 = max(12, out_w - lw - 42), max(top_safe_y, out_h - lh - 260)
+    else:  # top_right (default)
+        x0, y0 = max(12, out_w - lw - 42), top_safe_y
+    if y0 + lh >= out_h or x0 + lw >= out_w:
+        return frame
+    roi = frame[y0 : y0 + lh, x0 : x0 + lw].astype(np.float32)
+    a = np.clip(logo_alpha * float(opacity), 0.0, 1.0)
+    frame[y0 : y0 + lh, x0 : x0 + lw] = (logo_bgr.astype(np.float32) * a + roi * (1.0 - a)).astype(np.uint8)
+    return frame
+
+
 def _build_bottom_caption_scrim(out_w: int, out_h: int) -> tuple[int, np.ndarray]:
     """
-    Precompute a lightweight smooth dark gradient for the bottom 28% of the frame
-    so animated captions stay razor-sharp even over bright white shirts or backgrounds.
-    Returns (start_y, inv_alpha_multiplier_float32) where pixel_out = pixel * inv_alpha.
+    Precompute a fast integer fixed-point gradient (0..256 scale) for the bottom 32% of the frame
+    so animated captions stay razor-sharp with ~3x faster CPU throughput than float32 per frame.
     """
-    scrim_h = int(out_h * 0.28)
+    scrim_h = int(out_h * 0.32)
     start_y = out_h - scrim_h
-    ramp = np.linspace(0.0, 0.42, scrim_h, dtype=np.float32) ** 1.35
-    inv_mult = (1.0 - ramp).reshape(scrim_h, 1, 1)
-    return start_y, inv_mult
+    ramp = np.linspace(0.0, 0.38, scrim_h, dtype=np.float32) ** 1.35
+    scale_u16 = np.clip(np.round((1.0 - ramp) * 256.0), 0, 256).astype(np.uint16).reshape(scrim_h, 1, 1)
+    return start_y, scale_u16
 
 
 def _apply_retention_progress_bar(frame: np.ndarray, progress: float) -> None:
@@ -558,10 +839,48 @@ def render_clip(
         except Exception:
             pass
 
-    duration = max(1.0, end_sec - start_sec)
+    orig_duration = max(1.0, end_sec - start_sec)
     sample_style = plan.get("sample_style") if isinstance(plan.get("sample_style"), dict) else None
-    ass_path = build_animated_ass(transcript_path, start_sec, end_sec, clip_id, sample_style=sample_style)
+    framing_mode = str(
+        plan.get("framing_mode")
+        or (sample_style.get("framing_mode") if sample_style else "")
+        or "vertical_9_16"
+    ).strip().lower()
+
+    # Smart intra-clip dead-air jump-cut tightening (OpusClip/Submagic pacing), adapted to video style & cutting_intensity
+    allow_silence_cuts = bool(plan.get("allow_silence_cuts", True)) and not bool(plan.get("no_clickbait", False))
+    min_req_dur = float(plan.get("min_clip_seconds") or 15.0)
+    cutting_intensity = str(plan.get("cutting_intensity") or "smart_auto").strip().lower()
+    _plan_style = str(plan.get("content_style") or "podcast").strip().lower()
+    _plan_mood = str(plan.get("music_mood") or "").strip().lower()
+    if cutting_intensity == "aggressive":
+        _min_gap, _keep_pause = 0.36, 0.10
+    elif cutting_intensity == "smooth":
+        _min_gap, _keep_pause = 0.70, 0.20
+    else:
+        # smart_auto: snappy viral jump-cuts for comedy/hype/motivation, clean conversational pacing for podcasts
+        if _plan_style in ("funny_comedy", "livestream_gaming", "motivational_speech") or _plan_mood == "hype":
+            _min_gap, _keep_pause = 0.44, 0.13
+        else:
+            _min_gap, _keep_pause = 0.56, 0.16
+
+    time_map: list[tuple[float, float, float]] | None = None
+    duration = orig_duration
+    if allow_silence_cuts:
+        time_map, duration = _compute_speech_time_map(
+            tr_file,
+            start_sec,
+            end_sec,
+            min_gap_to_trim=_min_gap,
+            keep_pause_sec=_keep_pause,
+            min_final_duration=max(12.0, min_req_dur),
+        )
+
+    ass_path = build_animated_ass(
+        transcript_path, start_sec, end_sec, clip_id, sample_style=sample_style, time_map=time_map
+    )
     out_path = settings.rendered_clips_dir / f"clip_{clip_id}.mp4"
+    cover_path = settings.rendered_clips_dir / f"clip_{clip_id}_cover.jpg"
 
     perms = plan.get("editing_permissions") or {}
     style_profile = plan.get("style_profile") or {}
@@ -594,8 +913,18 @@ def render_clip(
         else []
     )
     default_music = str(style_profile.get("default_music") or "podcast_ambient")
+    require_bg_music = bool(plan.get("require_bg_music", False))
     music_mood = str(plan.get("music_mood") or default_music) if allow_music else "none"
-    if content_style in ("funny_comedy", "livestream_gaming") and music_mood == "podcast_ambient":
+    if require_bg_music and allow_music:
+        if music_mood == "none":
+            _fallback_map = {
+                "funny_comedy": "comedy_quirky",
+                "livestream_gaming": "hype",
+                "motivational_speech": "emotional",
+                "interview_news": "cinematic_story",
+            }
+            music_mood = _fallback_map.get(content_style, "podcast_ambient")
+    elif content_style in ("funny_comedy", "livestream_gaming") and music_mood == "podcast_ambient":
         music_mood = "none"
     music_path = _pick_music_track(music_mood) if allow_music else None
 
@@ -607,10 +936,11 @@ def render_clip(
     top_hook_duration = 5.5
     top_hook_y_ratio = 0.115
     hook_txt = str(plan.get("hook_text") or plan.get("title") or "").strip()
+    skip_default_hook_card = bool(plan.get("no_clickbait", False)) or bool(plan.get("requires_logo_or_watermark", False))
     if sample_style and sample_style.get("uses_top_hook_box"):
         box_style = str(sample_style.get("top_hook_box_style") or "white_box_black_text")
         top_hook_overlay = _prerender_top_hook_overlay(hook_txt, box_style, settings.output_width)
-    elif allow_broll and hook_txt and len(hook_txt) <= 72:
+    elif allow_broll and not skip_default_hook_card and hook_txt and len(hook_txt) <= 72:
         top_hook_overlay = _prerender_top_hook_overlay(hook_txt, "dark_box_white_text", settings.output_width)
         top_hook_duration = 3.2
         top_hook_y_ratio = 0.085
@@ -626,15 +956,44 @@ def render_clip(
     prepared_brolls = prepare_broll_overlays(broll_cues) if broll_cues else []
     prepared_popups = prepare_popup_overlays(popup_cues) if popup_cues else []
 
-    # Prepare occasional full-color caption emoji pop-ins (tasteful: max 4 per clip, spaced >=7.5s)
-    caption_margin_v = 420
+    # Discover campaign brand logo/watermark & photos (from Drive/Dropbox Content Vault OR dedicated brand assets folder)
+    camp_id_for_assets = plan.get("campaign_id")
+    folder_assets = find_campaign_folder_assets(src_path, campaign_id=camp_id_for_assets)
+    corner_logo_overlay = None
+    logo_position = str(plan.get("logo_position") or "top_right")
+    brand_logo_path = plan.get("brand_logo_path") or folder_assets.get("logo_path")
+    if brand_logo_path:
+        # Slightly larger (up to 195x135) when explicitly required as a campaign watermark so it's unmistakable
+        is_req_wm = bool(plan.get("requires_logo_or_watermark", False))
+        corner_logo_overlay = _prerender_corner_logo(
+            brand_logo_path,
+            max_w=195 if is_req_wm else 165,
+            max_h=135 if is_req_wm else 110,
+        )
+
+    # If the campaign Drive folder included real photos (photos/) and B-roll is allowed,
+    # prefer those authentic campaign photos for B-roll cutaways when stock B-roll is empty!
+    if allow_broll and folder_assets.get("photo_paths") and not prepared_brolls and duration >= 18.0:
+        for idx_ph, ph_path in enumerate(folder_assets["photo_paths"][:2]):
+            ph_img = cv2.imread(str(ph_path))
+            if ph_img is not None and ph_img.size > 0:
+                at_t = round(duration * (0.28 + idx_ph * 0.36), 2)
+                prepared_brolls.append({
+                    "at_sec": at_t,
+                    "end_sec": min(duration - 1.5, at_t + 2.4),
+                    "style": "fullscreen",
+                    "image_bgr": ph_img,
+                })
+
+    # Prepare occasional full-color caption emoji pop-ins (tasteful: max 4 per clip, spaced >=7.5s, synced to safe zone)
+    caption_margin_v = 590
     if sample_style:
         _cpos = str(sample_style.get("caption_position") or "bottom").lower()
-        caption_margin_v = 760 if _cpos == "middle" else 960 if _cpos == "upper_middle" else 420
+        caption_margin_v = 800 if _cpos == "middle" else 1020 if _cpos == "upper_middle" else 590
     prepared_emojis: list[dict[str, Any]] = []
     if allow_broll:
         for ec in extract_caption_emoji_cues(
-            transcript_path, start_sec, end_sec, max_emojis=4, min_gap_sec=7.5, content_style=content_style
+            transcript_path, start_sec, end_sec, max_emojis=4, min_gap_sec=7.5, content_style=content_style, time_map=time_map
         ):
             sprite = _prerender_emoji_sprite(ec["emoji"])
             if sprite is not None:
@@ -699,7 +1058,7 @@ def render_clip(
         "-ss",
         f"{start_sec:.3f}",
         "-t",
-        f"{duration:.3f}",
+        f"{orig_duration:.3f}",
         "-i",
         str(src_path),
     ]
@@ -731,10 +1090,20 @@ def render_clip(
         f"ass='{ass_escaped}':fontsdir='{fonts_escaped}'[vout]"
     )
 
-    # Pro podcast/Shorts broadcast voice chain: cut rumble -> vocal presence EQ -> dynamic leveling -> -14 LUFS -> smooth micro-fades
+    # Pro podcast/Shorts broadcast voice chain (with exact audio segment concat when dead-air jump-cuts are active!)
     fade_out_start = max(0.2, duration - 0.25)
+    if time_map:
+        aseg_labels: list[str] = []
+        for si, (os_t, oe_t, _ns_t) in enumerate(time_map):
+            filter_parts.append(f"[1:a]atrim=start={os_t:.3f}:end={oe_t:.3f},asetpts=PTS-STARTPTS[aseg_{si}]")
+            aseg_labels.append(f"[aseg_{si}]")
+        filter_parts.append(f"{''.join(aseg_labels)}concat=n={len(aseg_labels)}:v=0:a=1[voice_cut]")
+        voice_in_label = "[voice_cut]"
+    else:
+        voice_in_label = "[1:a]"
+
     filter_parts.append(
-        "[1:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
+        f"{voice_in_label}aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
         "highpass=f=75,"
         "equalizer=f=3200:t=q:w=1.2:g=2.5,"
         "acompressor=threshold=-20dB:ratio=2.8:attack=15:release=140:makeup=2,"
@@ -744,10 +1113,12 @@ def render_clip(
 
     mix_inputs: list[str] = []
     if music_idx is not None:
+        # Slightly fuller music bed in Manual Freestyle mode (-15.5dB auto-ducked during speech) so BG sound feels alive
+        effective_music_db = -15.5 if bool(plan.get("require_bg_music", False)) else settings.music_volume_db
         filter_parts.append("[voice_raw]asplit=2[voice_main][voice_sc]")
         filter_parts.append(
             f"[{music_idx}:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
-            f"volume={settings.music_volume_db}dB[music_lvl]"
+            f"volume={effective_music_db}dB[music_lvl]"
         )
         filter_parts.append(
             "[music_lvl][voice_sc]sidechaincompress=threshold=0.03:ratio=6:attack=25:release=280[music_ducked]"
@@ -805,34 +1176,66 @@ def render_clip(
     start_frame = int(round(start_sec * fps))
     cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
 
-    total_frames = max(1, len(track))
-    scrim_start_y, scrim_inv_mult = _build_bottom_caption_scrim(out_w, out_h)
+    # Build exact list of kept frame indices (identical to audio time_map when dead-air jump-cuts are active!)
+    if time_map:
+        kept_indices: list[int] = []
+        for os_t, oe_t, _ns_t in time_map:
+            f0 = max(0, int(round(os_t * fps)))
+            f1 = min(len(track), int(round(oe_t * fps)))
+            kept_indices.extend(range(f0, f1))
+        if not kept_indices:
+            kept_indices = list(range(len(track)))
+    else:
+        kept_indices = list(range(len(track)))
+
+    total_frames = max(1, len(kept_indices))
+    scrim_start_y, scrim_scale_u16 = _build_bottom_caption_scrim(out_w, out_h)
+    best_cover_score = -1.0
+    best_cover_frame: np.ndarray | None = None
     aborted = False
     try:
         assert proc.stdin is not None
-        for idx, fc in enumerate(track):
-            if should_abort and (idx % 10 == 0) and should_abort():
+        last_read_idx = -1
+        for out_idx, src_rel_idx in enumerate(kept_indices):
+            if should_abort and (out_idx % 10 == 0) and should_abort():
                 aborted = True
                 break
+            # Seek cleanly only when skipping over a trimmed silence gap
+            if src_rel_idx != last_read_idx + 1:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame + src_rel_idx)
             ok, frame = cap.read()
+            last_read_idx = src_rel_idx
             if not ok:
                 break
-            t_rel = idx / fps
+            fc = track[min(src_rel_idx, len(track) - 1)]
+            t_rel = out_idx / fps
             zoom = evaluate_zoom_factor(t_rel, zoom_cues)
-            if fc.mode == "split":
+            wm_top_y = 175
+            if framing_mode in ("square_black_bars", "widescreen_black_bars"):
+                out_frame, box_top_y, _box_h = _crop_frame_letterbox_black(
+                    frame, fc.center_x, fc.center_y, zoom, out_w, out_h, square=(framing_mode == "square_black_bars")
+                )
+                wm_top_y = box_top_y + 24
+            elif fc.mode == "split":
                 out_frame = _crop_frame_split_9_16(
                     frame, fc.center_x, fc.center_y, fc.secondary_x, fc.secondary_y, zoom, out_w, out_h
                 )
             else:
                 out_frame = _crop_frame_9_16(frame, fc.center_x, fc.center_y, zoom, out_w, out_h)
 
-            # Composite contextual B-roll photo if active at this timestamp (face-safe + smooth in/out animation)
+            # Composite contextual B-roll (moving Pexels video frame OR Ken Burns photo)
             broll_active = False
             for br in prepared_brolls:
                 if br["at_sec"] <= t_rel <= br["end_sec"]:
                     br_prog = (t_rel - br["at_sec"]) / max(0.1, br["end_sec"] - br["at_sec"])
+                    v_frames = br.get("video_frames")
+                    if v_frames:
+                        v_idx = int((t_rel - br["at_sec"]) * fps) % len(v_frames)
+                        br_img = v_frames[v_idx]
+                    else:
+                        br_img = br["image_bgr"]
                     out_frame = _apply_broll_overlay(
-                        out_frame, br["image_bgr"], br_prog, br["style"], face_center_y=fc.center_y
+                        out_frame, br_img, br_prog, br["style"], face_center_y=fc.center_y
                     )
                     broll_active = True
                     break
@@ -856,10 +1259,30 @@ def render_clip(
                     y_ratio=top_hook_y_ratio,
                 )
 
-            # Subtle bottom gradient scrim behind caption zone so subtitles stay razor-sharp on bright footage
-            out_frame[scrim_start_y:, :] = (
-                out_frame[scrim_start_y:, :].astype(np.float32) * scrim_inv_mult
-            ).astype(np.uint8)
+            # Fast integer-math bottom gradient scrim behind caption zone (skip in pure black-bar mode!)
+            if framing_mode not in ("square_black_bars", "widescreen_black_bars"):
+                out_frame[scrim_start_y:, :] = (
+                    (out_frame[scrim_start_y:, :].astype(np.uint16) * scrim_scale_u16) >> 8
+                ).astype(np.uint8)
+
+            # Small campaign brand logo/watermark in universal corner safe zone
+            if corner_logo_overlay is not None:
+                out_frame = _apply_corner_logo(
+                    out_frame,
+                    corner_logo_overlay[0],
+                    corner_logo_overlay[1],
+                    opacity=0.88,
+                    position=logo_position,
+                    top_safe_y=wm_top_y,
+                )
+
+            # Capture sharpest clean speaker frame in 10%-35% window as custom cover/thumbnail!
+            if not broll_active and (out_idx % 12 == 0) and (0.10 <= (out_idx / total_frames) <= 0.35):
+                gray_sm = cv2.cvtColor(cv2.resize(out_frame, (270, 480)), cv2.COLOR_BGR2GRAY)
+                sharp = float(cv2.Laplacian(gray_sm, cv2.CV_64F).var())
+                if sharp > best_cover_score:
+                    best_cover_score = sharp
+                    best_cover_frame = out_frame.copy()
 
             # Tasteful occasional full-color caption emoji pop-in above active subtitle line
             if not broll_active and prepared_emojis:
@@ -872,12 +1295,12 @@ def render_clip(
                         break
 
             # Ultra-thin 4px top retention progress bar (0% -> 100%)
-            _apply_retention_progress_bar(out_frame, (idx + 1) / total_frames)
+            _apply_retention_progress_bar(out_frame, (out_idx + 1) / total_frames)
 
             proc.stdin.write(out_frame.tobytes())
-            if on_progress and (idx % 15 == 0 or idx == total_frames - 1):
-                pct = 18.0 + ((idx + 1) / total_frames) * 77.0
-                on_progress(min(95.0, pct), f"Frame {idx + 1} / {total_frames} ({encoder})")
+            if on_progress and (out_idx % 15 == 0 or out_idx == total_frames - 1):
+                pct = 18.0 + ((out_idx + 1) / total_frames) * 77.0
+                on_progress(min(95.0, pct), f"Frame {out_idx + 1} / {total_frames} ({encoder})")
         try:
             proc.stdin.close()
         except Exception:
@@ -886,6 +1309,11 @@ def render_clip(
         pass
     finally:
         cap.release()
+        if best_cover_frame is not None and not aborted:
+            try:
+                cv2.imwrite(str(cover_path), best_cover_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
+            except Exception:
+                pass
 
     if aborted:
         try:

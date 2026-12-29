@@ -14,20 +14,77 @@
       CR Session: {{ 'Logged In' if cr_session.logged_in else 'Login Required' }}
     </span>
     <form action="/api/campaigns/hunter-login" method="post">
-      <button type="submit" class="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-semibold text-slate-100 whitespace-nowrap transition">
+      <button type="submit" class="cf-btn cf-btn-secondary">
         Open CR Login Browser
       </button>
     </form>
     <form action="/api/campaigns/hunt" method="post">
-      <button type="submit" class="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-semibold text-slate-100 whitespace-nowrap transition">
+      <button type="submit" class="cf-btn cf-btn-secondary">
         Run Discover Hunter
       </button>
     </form>
   </div>
 </div>
 
+<!-- KPI Strip + Configurable My Account Profile -->
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-3 mb-5">
+  <div class="lg:col-span-5 grid grid-cols-4 gap-2">
+    <a href="/review" class="rounded-xl border border-slate-800 bg-slate-900/80 hover:border-indigo-500/60 p-2.5 text-center transition">
+      <div class="text-[10px] uppercase tracking-wider text-slate-400">Ready</div>
+      <div class="text-lg font-extrabold text-white">{{ kpis.ready if kpis is defined else 0 }}</div>
+    </a>
+    <a href="/review?view=uploaded" class="rounded-xl border border-slate-800 bg-slate-900/80 hover:border-emerald-500/60 p-2.5 text-center transition">
+      <div class="text-[10px] uppercase tracking-wider text-slate-400">Up Today</div>
+      <div class="text-lg font-extrabold text-emerald-400">{{ kpis.uploaded_today if kpis is defined else 0 }}</div>
+    </a>
+    <a href="/review?view=uploaded" class="rounded-xl border border-amber-700/50 bg-amber-950/25 hover:border-amber-500 p-2.5 text-center transition">
+      <div class="text-[10px] uppercase tracking-wider text-amber-300">To Submit</div>
+      <div class="text-lg font-extrabold text-amber-300">{{ kpis.pending_submit if kpis is defined else 0 }}</div>
+    </a>
+    <a href="/review?view=uploaded" class="rounded-xl border border-slate-800 bg-slate-900/80 hover:border-sky-500/60 p-2.5 text-center transition">
+      <div class="text-[10px] uppercase tracking-wider text-slate-400">Submitted</div>
+      <div class="text-lg font-extrabold text-sky-400">{{ kpis.submitted if kpis is defined else 0 }}</div>
+    </a>
+  </div>
+  {% set ap = account_profile if account_profile is defined else {'max_followers': 99, 'account_age_days': 7, 'existing_posts': 3, 'allow_dedicated_fan_page': false} %}
+  <details class="lg:col-span-7 rounded-xl border border-slate-800 bg-slate-900/80 px-4 py-2.5">
+    <summary class="cursor-pointer flex flex-wrap items-center justify-between gap-2 text-xs select-none">
+      <span class="font-bold text-slate-200">
+        &#128100; My Account Profile <span class="text-slate-400 font-normal">(used for CAN / CANNOT filter):</span>
+      </span>
+      <span class="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+        <span class="px-2 py-0.5 rounded bg-slate-800 text-indigo-300">&le;{{ ap.max_followers }} followers</span>
+        <span class="px-2 py-0.5 rounded bg-slate-800 text-slate-200">{{ ap.account_age_days }}d old</span>
+        <span class="px-2 py-0.5 rounded {{ 'bg-emerald-950 text-emerald-300' if ap.allow_dedicated_fan_page else 'bg-rose-950 text-rose-300' }}">
+          {{ 'Has Fan Pages' if ap.allow_dedicated_fan_page else 'General Pages Only' }}
+        </span>
+        <span class="text-indigo-400 underline ml-1">Edit</span>
+      </span>
+    </summary>
+    <form action="/api/account-profile" method="post" class="mt-3 pt-3 border-t border-slate-800 grid grid-cols-2 sm:grid-cols-5 gap-2.5 items-end text-xs">
+      <div>
+        <label class="block text-[10px] text-slate-400 mb-1">Max Followers</label>
+        <input name="max_followers" type="number" min="0" value="{{ ap.max_followers }}" class="cf-input !py-1.5 !text-xs" />
+      </div>
+      <div>
+        <label class="block text-[10px] text-slate-400 mb-1">Account Age (days)</label>
+        <input name="account_age_days" type="number" min="0" value="{{ ap.account_age_days }}" class="cf-input !py-1.5 !text-xs" />
+      </div>
+      <div>
+        <label class="block text-[10px] text-slate-400 mb-1">Prior Posts</label>
+        <input name="existing_posts" type="number" min="0" value="{{ ap.existing_posts }}" class="cf-input !py-1.5 !text-xs" />
+      </div>
+      <label class="flex items-center gap-1.5 text-[11px] text-slate-200 pb-2 cursor-pointer">
+        <input type="checkbox" name="allow_dedicated_fan_page" value="1" {{ 'checked' if ap.allow_dedicated_fan_page else '' }} class="rounded bg-slate-950 border-slate-700" />
+        Have Fan Pages
+      </label>
+      <button type="submit" class="cf-btn cf-btn-sm cf-btn-primary w-full">Save Profile</button>
+    </form>
+  </details>
+</div>
+
 <!-- 1-URL Smart Campaign Analyzer -->
-<div class="mb-6 rounded-2xl border border-indigo-500/40 bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/40 p-5 shadow-lg">
+<div class="cf-card mb-6 rounded-2xl !border-indigo-500/35 p-5">
   <div class="flex items-center justify-between gap-2 mb-2">
     <h2 class="text-base font-bold text-white">1-URL Smart Campaign Analyzer</h2>
     <span class="text-xs text-indigo-300 font-medium">Auto-Scrape &bull; Google Doc Fetch &bull; Gemini Dual Audit</span>
@@ -41,12 +98,12 @@
       type="url"
       required
       placeholder="Paste Content Rewards Campaign URL (https://contentrewards.com/c/campaigns/...)"
-      class="flex-1 rounded-xl bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:outline-none px-4 py-3 text-sm text-white placeholder-slate-500"
+      class="cf-input flex-1 !py-3 !px-4 !text-sm !rounded-xl"
     />
     <button
       id="analyze-btn"
       type="submit"
-      class="px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-sm font-bold text-white shrink-0 transition"
+      class="cf-btn cf-btn-lg cf-btn-primary shrink-0"
     >
       Analyze Campaign
     </button>
@@ -114,29 +171,41 @@
     </div>
   </div>
 
-  <!-- Prominent Allowed Platforms Row (Preview Card) -->
+  <!-- Prominent Allowed Platforms Row (Preview Card — YouTube & TikTok Supported) -->
   {% set p_list = afd.allowed_platforms or afd.supported_platforms or [] %}
   {% set has_yt = 'YouTube' in p_list %}
+  {% set has_tt = 'TikTok' in p_list %}
+  {% set has_supported = has_yt or has_tt %}
   {% set yt_info = (afd.platform_payouts or {}).get('YouTube', {}) %}
+  {% set tt_info = (afd.platform_payouts or {}).get('TikTok', {}) %}
   {% set yt_rpm = afd.youtube_rpm_usd or yt_info.get('rpm_usd') or (afd.rpm_usd if has_yt else 0) %}
   {% set yt_min = afd.youtube_min_payout_usd or yt_info.get('min_payout_usd') or 0 %}
-  <div class="my-4 rounded-xl bg-slate-950/90 border {{ 'border-emerald-700/60' if has_yt else 'border-rose-700/70' }} px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+  {% set tt_rpm = tt_info.get('rpm_usd') or (afd.rpm_usd if (has_tt and not has_yt) else 0) %}
+  {% set tt_min = tt_info.get('min_payout_usd') or 0 %}
+  {% set active_rpm = yt_rpm if (has_yt and yt_rpm) else (tt_rpm if (has_tt and tt_rpm) else afd.rpm_usd) %}
+  {% set active_min = yt_min if (has_yt and yt_min) else (tt_min if (has_tt and tt_min) else 0) %}
+  <div class="my-4 rounded-xl bg-slate-950/90 border {{ 'border-emerald-700/60' if has_supported else 'border-rose-700/70' }} px-4 py-3 flex flex-wrap items-center justify-between gap-3">
     <div class="flex flex-wrap items-center gap-2">
       <span class="text-xs font-bold uppercase tracking-wide text-slate-400 mr-1">Allowed Platforms:</span>
       {% if has_yt %}
         <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-950 border border-emerald-500 text-emerald-300">
           &#10003; YouTube
         </span>
-      {% else %}
+      {% endif %}
+      {% if has_tt %}
+        <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-cyan-950 border border-cyan-500 text-cyan-200">
+          &#10003; TikTok
+        </span>
+      {% endif %}
+      {% if not has_supported %}
         <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-rose-950 border border-rose-500 text-rose-300">
-          &#10005; No YouTube
+          &#10005; No YouTube / TikTok
         </span>
       {% endif %}
       {% for plat in p_list %}
-        {% if plat != 'YouTube' %}
+        {% if plat not in ['YouTube', 'TikTok'] %}
         <span class="px-2.5 py-1 rounded-full text-xs font-semibold border
-          {{ 'bg-cyan-950/70 border-cyan-700 text-cyan-300' if plat == 'TikTok'
-             else 'bg-fuchsia-950/70 border-fuchsia-700 text-fuchsia-300' if plat == 'Instagram'
+          {{ 'bg-fuchsia-950/70 border-fuchsia-700 text-fuchsia-300' if plat == 'Instagram'
              else 'bg-blue-950/70 border-blue-700 text-blue-300' if plat == 'Facebook'
              else 'bg-slate-800 border-slate-600 text-slate-200' }}">
           {{ plat }}
@@ -144,16 +213,16 @@
         {% endif %}
       {% endfor %}
     </div>
-    {% if has_yt %}
-    <div class="text-xs text-emerald-300 font-semibold">
-      YouTube RPM: <span class="text-white">${{ '%.2f'|format(yt_rpm or 0) }}/1k</span>
-      {% if yt_min and yt_min > 0 %}
-        &bull; Min Payout: <span class="text-white">${{ '%.2f'|format(yt_min) }}</span>
+    {% if has_supported %}
+    <div class="text-xs {{ 'text-emerald-300' if has_yt else 'text-cyan-300' }} font-semibold">
+      {{ 'YouTube' if has_yt else 'TikTok' }} RPM: <span class="text-white">${{ '%.2f'|format(active_rpm or 0) }}/1k</span>
+      {% if active_min and active_min > 0 %}
+        &bull; Min Payout: <span class="text-white">${{ '%.2f'|format(active_min) }}</span>
       {% endif %}
     </div>
     {% else %}
     <div class="text-xs text-rose-300 font-semibold">
-      Hard V1 Gate: YouTube Shorts required
+      Platform Gate: YouTube Shorts or TikTok required
     </div>
     {% endif %}
   </div>
@@ -161,8 +230,8 @@
   <!-- Auto-filled Key Metrics -->
   <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 my-4">
     <div class="rounded-lg bg-slate-950 border border-slate-800 p-3">
-      <div class="text-[11px] text-slate-400">{{ 'YouTube RPM ($/1k)' if has_yt else 'Campaign RPM ($/1k)' }}</div>
-      <div class="text-lg font-bold {{ 'text-emerald-400' if has_yt else 'text-slate-300' }}">${{ '%.2f'|format((yt_rpm if has_yt else afd.rpm_usd) or 0) }}</div>
+      <div class="text-[11px] text-slate-400">{{ 'YouTube RPM ($/1k)' if has_yt else ('TikTok RPM ($/1k)' if has_tt else 'Campaign RPM ($/1k)') }}</div>
+      <div class="text-lg font-bold {{ 'text-emerald-400' if has_supported else 'text-slate-300' }}">${{ '%.2f'|format(active_rpm or 0) }}</div>
     </div>
     <div class="rounded-lg bg-slate-950 border border-slate-800 p-3">
       <div class="text-[11px] text-slate-400">Remaining Budget</div>
@@ -177,10 +246,51 @@
       <div class="text-lg font-bold text-slate-200">{{ afd.min_views_for_payout or 'None' }}</div>
     </div>
     <div class="rounded-lg bg-slate-950 border border-slate-800 p-3">
-      <div class="text-[11px] text-slate-400">YouTube Min Payout</div>
-      <div class="text-lg font-bold text-slate-200">{{ ('$%.2f'|format(yt_min)) if (has_yt and yt_min and yt_min > 0) else '—' }}</div>
+      <div class="text-[11px] text-slate-400">{{ 'YouTube Min Payout' if has_yt else ('TikTok Min Payout' if has_tt else 'Min Payout') }}</div>
+      <div class="text-lg font-bold text-slate-200">{{ ('$%.2f'|format(active_min)) if (has_supported and active_min and active_min > 0) else '—' }}</div>
     </div>
   </div>
+
+  <!-- Prominent Account Eligibility Red Flags Banner (Dedicated Fan Page / <100 Followers / New Accounts) -->
+  {% set red_flags = pending_analysis.account_red_flags or (afd.edit_rules.account_red_flags if afd.edit_rules else []) or [] %}
+  {% set req_foll = (afd.edit_rules.min_followers_required if afd.edit_rules else 0) or 0 %}
+  {% set req_age = (afd.edit_rules.min_account_age_days if afd.edit_rules else 0) or 0 %}
+  {% set req_posts = (afd.edit_rules.min_existing_posts_required if afd.edit_rules else 0) or 0 %}
+  {% set req_fan_page = (afd.edit_rules.requires_dedicated_fan_page if afd.edit_rules else false) %}
+  {% set no_new_acc = (afd.edit_rules.forbids_new_accounts if afd.edit_rules else false) %}
+  {% if red_flags or req_foll > 0 or req_age > 0 or req_posts > 0 or req_fan_page or no_new_acc %}
+  <div class="my-4 rounded-xl border-2 border-rose-500/90 bg-rose-950/70 p-4 shadow-lg shadow-rose-950/40">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+      <div class="text-xs font-extrabold uppercase tracking-wider text-rose-200">
+        &#128681; ACCOUNT ELIGIBILITY RED FLAGS &mdash; READ BEFORE CLIPPING
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+        {% if req_fan_page %}
+        <span class="px-2.5 py-0.5 rounded-md bg-rose-600 text-white shadow">&#128683; Dedicated Fan Page Required (Can't Do)</span>
+        {% endif %}
+        {% if req_foll >= 50 %}
+        <span class="px-2.5 py-0.5 rounded-md bg-rose-600 text-white shadow">&#128683; Needs {{ req_foll }}+ Followers (Our Accounts &lt;100)</span>
+        {% elif req_foll > 0 %}
+        <span class="px-2.5 py-0.5 rounded-md bg-amber-600 text-white">{{ req_foll }}+ Followers Required</span>
+        {% endif %}
+        {% if no_new_acc %}
+        <span class="px-2.5 py-0.5 rounded-md bg-rose-600 text-white shadow">&#128683; No New Accounts Allowed</span>
+        {% endif %}
+        {% if req_age > 0 %}
+        <span class="px-2.5 py-0.5 rounded-md bg-rose-600 text-white shadow">&#128683; {{ req_age }}+ Days Old Account</span>
+        {% endif %}
+        {% if req_posts > 0 %}
+        <span class="px-2.5 py-0.5 rounded-md bg-rose-600 text-white shadow">&#128683; {{ req_posts }}+ Prior Posts</span>
+        {% endif %}
+      </div>
+    </div>
+    <ul class="space-y-1.5 text-xs text-rose-100">
+      {% for rf in red_flags %}
+      <li class="{{ 'font-bold text-white bg-rose-900/50 border border-rose-500/40 rounded-lg px-2.5 py-1.5' if ('cannot do' in rf|lower or 'dedicated' in rf|lower or 'follower' in rf|lower or 'new account' in rf|lower) else '' }}">&bull; {{ rf }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
 
   <!-- Grade Reasoning Box (Always visible for A / B / C / REJECT) -->
   <div class="rounded-xl border p-4 my-4
@@ -217,6 +327,41 @@
       {% endif %}
     </p>
   </div>
+
+  <!-- Rule-by-Rule CAN / CHECK / CANNOT + WHY Matrix -->
+  {% set r_verdicts = pending_analysis.rule_verdicts or [] %}
+  {% if r_verdicts %}
+  <div class="my-4 rounded-xl border border-slate-800 bg-slate-950/85 overflow-hidden">
+    <div class="px-4 py-2.5 border-b border-slate-800 bg-slate-900/80 flex items-center justify-between gap-2">
+      <div class="text-xs font-extrabold uppercase tracking-wider text-indigo-300">
+        Rule-by-Rule Verdict Matrix (CAN / CHECK / CANNOT &mdash; WHY)
+      </div>
+      <div class="text-[11px] text-slate-400">{{ r_verdicts|length }} brief rules audited</div>
+    </div>
+    <div class="divide-y divide-slate-800/70 text-xs">
+      {% for rv in r_verdicts %}
+      {% set st = (rv.status or 'CHECK')|upper %}
+      <div class="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div class="flex items-start gap-2.5 min-w-0 flex-1">
+          <span class="px-2 py-0.5 rounded-md font-extrabold text-[10px] shrink-0 mt-0.5
+            {{ 'bg-emerald-950 border border-emerald-600 text-emerald-300' if st == 'CAN'
+               else 'bg-rose-950 border border-rose-600 text-rose-300' if st == 'CANNOT'
+               else 'bg-amber-950 border border-amber-600 text-amber-300' }}">
+            {% if st == 'CAN' %}&#10003; CAN{% elif st == 'CANNOT' %}&#10005; CANNOT{% else %}&#9888; CHECK{% endif %}
+          </span>
+          <div class="min-w-0">
+            <div class="font-semibold text-slate-100">
+              {{ rv.rule }}
+              <span class="ml-1.5 text-[10px] uppercase text-slate-500 font-mono">[{{ rv.category }}]</span>
+            </div>
+            <div class="text-[11px] text-slate-400 mt-0.5">{{ rv.reason }}</div>
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
 
   <!-- Dual Audit Breakdown -->
   <div class="grid grid-cols-1 md:grid-cols-2 gap-4 my-4">
@@ -313,6 +458,53 @@
     </div>
   </div>
 
+  <!-- Detected Logo / Watermark / Brand Assets Banner -->
+  {% set req_logo = (afd.edit_rules.requires_logo_or_watermark if afd.edit_rules else false) %}
+  {% set logo_instr = (afd.edit_rules.logo_instructions if afd.edit_rules else '') %}
+  {% set logo_pos = (afd.edit_rules.logo_position if afd.edit_rules else 'top_right') or 'top_right' %}
+  {% set b_urls = afd.brand_asset_urls or (afd.edit_rules.brand_asset_urls if afd.edit_rules else []) or [] %}
+  {% if req_logo or b_urls %}
+  <div class="mb-5 rounded-xl border {{ 'border-emerald-600/60 bg-emerald-950/30' if b_urls else 'border-amber-500/60 bg-amber-950/30' }} p-4 text-xs">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+      <div class="font-bold {{ 'text-emerald-300' if b_urls else 'text-amber-300' }}">
+        &#127991; Logo / Watermark Detected
+        {% if req_logo %}<span class="ml-1.5 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-[10px] text-amber-200 uppercase">Required by Rules</span>{% endif %}
+      </div>
+      <span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-semibold text-slate-300">
+        Auto-Layer: {{ logo_pos.replace('_', ' ')|title }} Corner (Small)
+      </span>
+    </div>
+    {% if logo_instr %}
+    <p class="text-slate-200 mb-2">{{ logo_instr }}</p>
+    {% endif %}
+    {% set doc_vis = (afd.edit_rules.doc_visual_notes if afd.edit_rules else '') %}
+    {% if doc_vis %}
+    <div class="mb-2 rounded-lg bg-slate-950/70 border border-slate-800 px-3 py-2 text-[11px] text-sky-200">
+      <strong class="text-sky-300">Visual Style Learned from Doc Reference Images:</strong> {{ doc_vis }}
+    </div>
+    {% endif %}
+    {% if b_urls %}
+    <div class="text-[11px] text-emerald-300 font-semibold mb-1">Auto-Downloading Watermark / Logo Link(s) ({{ b_urls|length }}):</div>
+    <ul class="space-y-1 text-emerald-200">
+      {% for bu in b_urls %}
+      <li class="truncate"><a href="{{ bu }}" target="_blank" class="hover:underline">{{ bu }}</a></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="text-amber-200/90">Rules mention a logo/watermark, but no separate logo link was exposed. If it is inside the Google Drive footage folder, Clip Factory downloads it automatically; otherwise you can paste the Brand Assets link on the campaign card after clicking Proceed.</p>
+    {% endif %}
+    {% set pfp_urls = afd.profile_pic_urls or (afd.edit_rules.profile_pic_urls if afd.edit_rules else []) or [] %}
+    {% if pfp_urls %}
+    <div class="mt-2 pt-2 border-t border-slate-800/80 text-[11px]">
+      <span class="text-slate-400 font-semibold">Fan Page Profile Pics (separate from video watermark):</span>
+      {% for pu in pfp_urls %}
+      <a href="{{ pu }}" target="_blank" class="text-indigo-300 hover:underline break-all ml-1">{{ pu }}</a>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
   <!-- Confirmation Gate Footer -->
   {% if ready_to_proceed %}
     {% if can_do == 'PARTIAL' %}
@@ -342,10 +534,10 @@
       </div>
     </form>
     <form id="cancel-analysis-form" action="/api/campaigns/analyze/{{ analysis_id }}/cancel" method="post"></form>
-  {% elif has_yt %}
+  {% elif has_supported %}
     <div class="mb-4 rounded-xl border border-amber-600/70 bg-amber-950/50 p-4 text-xs text-amber-200">
       <strong class="text-amber-300 text-sm block mb-0.5">Audit Warning (Failed Thresholds)</strong>
-      This campaign did not pass all profitability or capability checks (see Grade Reasoning above), but YouTube Shorts is allowed. You can still override and continue if you want.
+      This campaign did not pass all profitability or eligibility checks (see Grade Reasoning above), but {{ 'YouTube Shorts & TikTok are' if (has_yt and has_tt) else ('YouTube Shorts is' if has_yt else 'TikTok is') }} supported. You can still override and continue if you want.
     </div>
 
     <form action="/api/campaigns/analyze/{{ analysis_id }}/proceed" method="post" class="space-y-3"
@@ -376,8 +568,8 @@
   {% else %}
     <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-700 bg-rose-950/60 p-4">
       <div class="text-xs text-rose-200">
-        <strong class="text-rose-300 text-sm block">Blocked by V1 YouTube Gate</strong>
-        YouTube Shorts is not allowed on this campaign. Clip Factory V1 only supports YouTube Shorts, so nothing was saved to the database.
+        <strong class="text-rose-300 text-sm block">Blocked by Platform Gate</strong>
+        Neither YouTube Shorts nor TikTok is allowed on this campaign. Clip Factory currently supports YouTube Shorts and TikTok, so nothing was saved to the database.
       </div>
       <form action="/api/campaigns/analyze/{{ analysis_id }}/cancel" method="post">
         <button type="submit" class="px-5 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-600 text-sm font-bold text-white">
@@ -477,23 +669,30 @@
         <!-- Allowed Platforms Pills (Saved Campaign Card) -->
         {% set c_plats = c.allowed_platforms or [] %}
         {% set c_has_yt = 'YouTube' in c_plats %}
+        {% set c_has_tt = 'TikTok' in c_plats %}
         {% set c_yt_pay = (c.platform_payouts or {}).get('YouTube', {}) %}
+        {% set c_tt_pay = (c.platform_payouts or {}).get('TikTok', {}) %}
         <div class="flex flex-wrap items-center gap-1.5 mt-2">
           <span class="text-[11px] text-slate-500 font-semibold uppercase mr-0.5">Allowed Platforms:</span>
           {% if c_has_yt %}
             <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-950 border border-emerald-600 text-emerald-300">
               &#10003; YouTube
             </span>
-          {% else %}
+          {% endif %}
+          {% if c_has_tt %}
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-cyan-950 border border-cyan-600 text-cyan-200">
+              &#10003; TikTok
+            </span>
+          {% endif %}
+          {% if not c_has_yt and not c_has_tt %}
             <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-950 border border-rose-600 text-rose-300">
-              &#10005; No YouTube
+              &#10005; No YouTube / TikTok
             </span>
           {% endif %}
           {% for plat in c_plats %}
-            {% if plat != 'YouTube' %}
+            {% if plat not in ['YouTube', 'TikTok'] %}
             <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold border
-              {{ 'bg-cyan-950/70 border-cyan-700 text-cyan-300' if plat == 'TikTok'
-                 else 'bg-fuchsia-950/70 border-fuchsia-700 text-fuchsia-300' if plat == 'Instagram'
+              {{ 'bg-fuchsia-950/70 border-fuchsia-700 text-fuchsia-300' if plat == 'Instagram'
                  else 'bg-blue-950/70 border-blue-700 text-blue-300' if plat == 'Facebook'
                  else 'bg-slate-800 border-slate-600 text-slate-200' }}">
               {{ plat }}
@@ -504,20 +703,24 @@
             <span class="text-[11px] text-emerald-300 ml-1">
               (YT RPM: ${{ '%.2f'|format(c_yt_pay.get('rpm_usd') or c.rpm_usd) }}/1k{% if c_yt_pay.get('min_payout_usd') %} &bull; Min Payout: ${{ '%.2f'|format(c_yt_pay.get('min_payout_usd')) }}{% endif %})
             </span>
+          {% elif c_has_tt and c_tt_pay %}
+            <span class="text-[11px] text-cyan-300 ml-1">
+              (TT RPM: ${{ '%.2f'|format(c_tt_pay.get('rpm_usd') or c.rpm_usd) }}/1k{% if c_tt_pay.get('min_payout_usd') %} &bull; Min Payout: ${{ '%.2f'|format(c_tt_pay.get('min_payout_usd')) }}{% endif %})
+            </span>
           {% endif %}
         </div>
       </div>
-      <div class="flex flex-wrap items-center gap-2.5">
+      <div class="flex flex-wrap items-center gap-2">
         {% if c.rules_doc_url %}
         <form action="/api/campaigns/{{ c.id }}/parse-rules" method="post">
-          <button type="submit" class="px-4 py-2 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/40 border border-indigo-500/40 text-sm font-semibold text-indigo-200 whitespace-nowrap transition">
-            Re-Parse Google Doc (Gemini)
+          <button type="submit" class="cf-btn cf-btn-sm cf-btn-indigo-soft">
+            Re-Parse Rules
           </button>
         </form>
         {% endif %}
         <form action="/api/campaigns/{{ c.id }}/status" method="post" class="inline">
           <input type="hidden" name="status" value="{{ 'paused' if c.status == 'approved' else 'approved' }}" />
-          <button type="submit" class="px-4 py-2 rounded-lg {{ 'bg-amber-600/20 hover:bg-amber-600/40 border border-amber-500/40 text-amber-200' if c.status == 'approved' else 'bg-emerald-600 hover:bg-emerald-500 text-white' }} text-sm font-semibold whitespace-nowrap transition">
+          <button type="submit" class="cf-btn cf-btn-sm {{ 'cf-btn-amber-soft' if c.status == 'approved' else 'cf-btn-success' }}">
             {{ 'Pause' if c.status == 'approved' else 'Resume' }}
           </button>
         </form>
@@ -525,7 +728,7 @@
               data-confirm="Delete campaign &quot;{{ c.name|e }}&quot; and stop/remove all its queued videos and clips? This cannot be undone."
               data-confirm-title="Delete Campaign?"
               data-confirm-btn="Delete Campaign">
-          <button type="submit" class="px-3.5 py-2 rounded-lg bg-rose-950/60 hover:bg-rose-900 border border-rose-800 text-sm font-semibold text-rose-200 whitespace-nowrap transition">
+          <button type="submit" class="cf-btn cf-btn-sm cf-btn-danger">
             Delete
           </button>
         </form>
@@ -533,6 +736,23 @@
     </div>
 
     {% if c.rules %}
+    {% set c_rf = c.rules.get('account_red_flags') or [] %}
+    {% set c_fp = c.rules.get('requires_dedicated_fan_page') %}
+    {% set c_nf = (c.rules.get('min_followers_required') or 0) %}
+    {% set c_na = c.rules.get('forbids_new_accounts') %}
+    {% if c_fp or c_nf >= 50 or c_na or c_rf %}
+    <div class="mt-3 rounded-lg border border-rose-600/70 bg-rose-950/45 px-3 py-2 text-xs text-rose-100">
+      <div class="flex flex-wrap items-center gap-1.5 font-bold text-rose-200 mb-1">
+        <span>&#128681; Account Eligibility Warnings:</span>
+        {% if c_fp %}<span class="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px]">&#128683; Dedicated Fan Page Required</span>{% endif %}
+        {% if c_nf >= 50 %}<span class="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px]">&#128683; {{ c_nf }}+ Followers Required (&lt;100)</span>{% endif %}
+        {% if c_na %}<span class="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px]">&#128683; No New Accounts</span>{% endif %}
+      </div>
+      {% for rf in c_rf[:3] %}
+      <div class="text-[11px] text-rose-200/95">&bull; {{ rf }}</div>
+      {% endfor %}
+    </div>
+    {% endif %}
     <div class="mt-3 rounded-lg bg-slate-950/80 border border-slate-800 p-3 text-xs text-slate-300 space-y-1">
       <div class="font-semibold text-indigo-300">Parsed Rules:</div>
       <div>{{ c.rules.get('campaign_summary', 'Rules loaded') }}</div>
@@ -543,6 +763,31 @@
         <span>Hashtags: <code class="text-emerald-300">{{ c.rules.get('required_hashtags')|join(' ') }}</code></span>
         {% endif %}
       </div>
+      {% if c.rules.get('requires_logo_or_watermark') or c.rules.get('brand_asset_urls') or (c.brand_assets and c.brand_assets.get('logo_path')) %}
+      <div class="mt-2 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0 flex-1">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-amber-300 font-semibold">&#127991; Logo / Watermark:</span>
+            {% if c.brand_assets and c.brand_assets.get('logo_path') %}
+            <span class="px-2 py-0.5 rounded bg-emerald-950 border border-emerald-600/60 text-[10px] font-bold text-emerald-300">
+              Ready &bull; Auto-Applied ({{ (c.rules.get('logo_position') or 'top_right').replace('_', ' ')|title }})
+            </span>
+            {% elif c.rules.get('requires_logo_or_watermark') %}
+            <span class="px-2 py-0.5 rounded bg-amber-950 border border-amber-600/60 text-[10px] font-bold text-amber-300">
+              Required &bull; Paste Logo / Brand Assets URL Below
+            </span>
+            {% endif %}
+          </div>
+          {% if c.rules.get('logo_instructions') %}
+          <div class="text-[11px] text-slate-300 mt-0.5">{{ c.rules.get('logo_instructions') }}</div>
+          {% endif %}
+        </div>
+        {% if c.brand_assets and c.brand_assets.get('logo_path') %}
+        <img src="/media/brand-logo/{{ c.id }}" alt="Campaign Logo"
+             class="h-10 max-w-[90px] object-contain rounded bg-slate-900/90 border border-slate-700 p-1 shrink-0" />
+        {% endif %}
+      </div>
+      {% endif %}
       {% set ss = c.rules.get('sample_style') %}
       {% if ss %}
       <div class="mt-2 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
@@ -568,14 +813,23 @@
     </div>
     {% endif %}
 
-    <!-- Optional: Analyze Sample Video (3 SS -> 2 OCR + 1 Gemini Vision) -->
-    <form action="/api/campaigns/{{ c.id }}/analyze-sample" method="post" class="mt-3 flex gap-2">
-      <input name="sample_url" required placeholder="Paste sample/example clip URL (YouTube/Drive/Dropbox) to learn editing style (3 SS: 2 OCR + 1 Gemini)..."
-             class="flex-1 rounded-lg bg-slate-950 border border-slate-800 focus:border-sky-500 focus:outline-none px-3 py-2 text-xs text-white placeholder-slate-500" />
-      <button type="submit" class="px-3.5 py-2 rounded-lg bg-sky-600/25 hover:bg-sky-600/45 border border-sky-500/50 text-xs font-semibold text-sky-200 whitespace-nowrap transition">
-        Learn Sample Style
-      </button>
-    </form>
+    <!-- Optional: Analyze Sample Video (3 SS -> 2 OCR + 1 Gemini Vision) + Logo/Watermark URL -->
+    <div class="mt-3 grid grid-cols-1 lg:grid-cols-2 gap-2">
+      <form action="/api/campaigns/{{ c.id }}/analyze-sample" method="post" class="flex gap-2">
+        <input name="sample_url" required placeholder="Paste sample/example clip URL (3 SS: 2 OCR + 1 Gemini)..."
+               class="flex-1 rounded-lg bg-slate-950 border border-slate-800 focus:border-sky-500 focus:outline-none px-3 py-2 text-xs text-white placeholder-slate-500" />
+        <button type="submit" class="px-3 py-2 rounded-lg bg-sky-600/25 hover:bg-sky-600/45 border border-sky-500/50 text-xs font-semibold text-sky-200 whitespace-nowrap transition">
+          Learn Sample
+        </button>
+      </form>
+      <form action="/api/campaigns/{{ c.id }}/add-brand-asset" method="post" class="flex gap-2">
+        <input name="brand_asset_url" required placeholder="Paste Logo / Watermark / Brand Assets URL (Drive/Dropbox/PNG)..."
+               class="flex-1 rounded-lg bg-slate-950 border border-slate-800 focus:border-amber-500 focus:outline-none px-3 py-2 text-xs text-white placeholder-slate-500" />
+        <button type="submit" class="px-3 py-2 rounded-lg bg-amber-600/25 hover:bg-amber-600/45 border border-amber-500/50 text-xs font-semibold text-amber-200 whitespace-nowrap transition">
+          + Add Logo
+        </button>
+      </form>
+    </div>
 
     <!-- Add Source Video + Source List -->
     <div class="mt-4 pt-3 border-t border-slate-800">

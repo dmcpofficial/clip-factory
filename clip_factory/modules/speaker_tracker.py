@@ -81,16 +81,18 @@ class ActiveSpeakerTracker:
     def close(self) -> None:
         self._yunet = None
 
-    def _detect_faces(self, frame_bgr: np.ndarray) -> list[tuple[float, float, float, float, float]]:
+    def _detect_faces_with_mouth(
+        self, frame_bgr: np.ndarray
+    ) -> list[tuple[float, float, float, float, float, tuple[float, float, float, float]]]:
         """
-        Return list of normalized (cx, cy_upper_body, fw, fh, score) sorted by x ascending.
-        cy_upper_body is offset slightly downward from face center to frame face + shoulders cleanly.
+        Return list of normalized (cx, cy_upper_body, fw, fh, score, mouth_box_norm) sorted by x ascending.
+        Uses YuNet's mouth corner landmarks (f[10..13]) when available for true active-speaker lip tracking.
         """
         h, w = frame_bgr.shape[:2]
         if w == 0 or h == 0:
             return []
 
-        results: list[tuple[float, float, float, float, float]] = []
+        results: list[tuple[float, float, float, float, float, tuple[float, float, float, float]]] = []
 
         if self._yunet is not None:
             small = cv2.resize(frame_bgr, (self.DETECT_W, self.DETECT_H))
@@ -102,16 +104,33 @@ class ActiveSpeakerTracker:
                     if fw < 18 or fh < 18 or score < 0.60:
                         continue
                     nx = (fx + fw * 0.5) / self.DETECT_W
-                    # Frame head + upper body (push center slightly below face center)
                     ny = (fy + fh * 0.88) / self.DETECT_H
                     nw = fw / self.DETECT_W
                     nh = fh / self.DETECT_H
+                    # YuNet landmarks: f[10],f[11] = right mouth corner; f[12],f[13] = left mouth corner
+                    if len(f) >= 14 and f[10] > 0 and f[12] > 0:
+                        mcx = ((float(f[10]) + float(f[12])) * 0.5) / self.DETECT_W
+                        mcy = ((float(f[11]) + float(f[13])) * 0.5) / self.DETECT_H
+                        mw = max(nw * 0.42, abs(float(f[12]) - float(f[10])) / self.DETECT_W * 1.6)
+                        mh = max(nh * 0.24, mw * 0.55)
+                    else:
+                        mcx = nx
+                        mcy = (fy + fh * 0.74) / self.DETECT_H
+                        mw = nw * 0.45
+                        mh = nh * 0.25
+                    mouth_box = (
+                        float(np.clip(mcx - mw * 0.5, 0.0, 0.96)),
+                        float(np.clip(mcy - mh * 0.5, 0.0, 0.96)),
+                        float(np.clip(mw, 0.02, 0.25)),
+                        float(np.clip(mh, 0.02, 0.20)),
+                    )
                     results.append((
                         float(np.clip(nx, 0.08, 0.92)),
                         float(np.clip(ny, 0.25, 0.58)),
                         nw,
                         nh,
                         score,
+                        mouth_box,
                     ))
             results.sort(key=lambda r: r[0])
             return results
@@ -122,15 +141,37 @@ class ActiveSpeakerTracker:
             for (fx, fy, fw, fh) in faces:
                 nx = (fx + fw * 0.5) / w
                 ny = (fy + fh * 0.88) / h
+                mouth_box = (
+                    float(np.clip((fx + fw * 0.25) / w, 0.0, 0.96)),
+                    float(np.clip((fy + fh * 0.62) / h, 0.0, 0.96)),
+                    float(np.clip((fw * 0.5) / w, 0.02, 0.25)),
+                    float(np.clip((fh * 0.26) / h, 0.02, 0.20)),
+                )
                 results.append((
                     float(np.clip(nx, 0.08, 0.92)),
                     float(np.clip(ny, 0.25, 0.58)),
                     fw / w,
                     fh / h,
                     0.75,
+                    mouth_box,
                 ))
             results.sort(key=lambda r: r[0])
         return results
+
+    @staticmethod
+    def _mouth_patch_gray(frame_bgr: np.ndarray, mouth_box: tuple[float, float, float, float]) -> np.ndarray | None:
+        h, w = frame_bgr.shape[:2]
+        x1 = max(0, int(round(mouth_box[0] * w)))
+        y1 = max(0, int(round(mouth_box[1] * h)))
+        x2 = min(w, int(round((mouth_box[0] + mouth_box[2]) * w)))
+        y2 = min(h, int(round((mouth_box[1] + mouth_box[3]) * h)))
+        if (x2 - x1) < 6 or (y2 - y1) < 4:
+            return None
+        roi = cv2.cvtColor(frame_bgr[y1:y2, x1:x2], cv2.COLOR_BGR2GRAY)
+        return cv2.resize(roi, (32, 20), interpolation=cv2.INTER_AREA)
+
+    def _detect_faces(self, frame_bgr: np.ndarray) -> list[tuple[float, float, float, float, float]]:
+        return [(f[0], f[1], f[2], f[3], f[4]) for f in self._detect_faces_with_mouth(frame_bgr)]
 
     def compute_crop_track(
         self,
@@ -174,13 +215,15 @@ class ActiveSpeakerTracker:
             single_pts: list[tuple[float, float]] = []
             two_person_left: list[tuple[float, float]] = []
             two_person_right: list[tuple[float, float]] = []
+            left_mouth_boxes: list[tuple[float, float, float, float]] = []
+            right_mouth_boxes: list[tuple[float, float, float, float]] = []
 
             for rel_f in sample_indices:
                 cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame + rel_f)
                 ok, frame = cap.read()
                 if not ok:
                     continue
-                faces = self._detect_faces(frame)
+                faces = self._detect_faces_with_mouth(frame)
                 if not faces:
                     continue
 
@@ -203,6 +246,8 @@ class ActiveSpeakerTracker:
                         ):
                             two_person_left.append((left_f[0], left_f[1]))
                             two_person_right.append((right_f[0], right_f[1]))
+                            left_mouth_boxes.append(left_f[5])
+                            right_mouth_boxes.append(right_f[5])
                             continue
 
                 # Single dominant face (largest area * confidence)
@@ -218,13 +263,51 @@ class ActiveSpeakerTracker:
                 ry = float(np.median([p[1] for p in two_person_right]))
                 last_locked = (lx, ly)
 
-                # Parallel split-screen + clean reaction cutaway beats (every ~4.0s)
-                beat_frames = max(int(fps * 4.0), 1)
+                # Compute median mouth ROIs for true lip-motion active-speaker detection!
+                l_mbox = tuple(float(np.median([b[i] for b in left_mouth_boxes])) for i in range(4))
+                r_mbox = tuple(float(np.median([b[i] for b in right_mouth_boxes])) for i in range(4))
+
+                # Measure lip-motion energy in ~2.2s speaker windows (hysteresis prevents rapid flickering)
+                win_frames = max(int(fps * 2.2), 1)
+                n_wins = max(1, (shot_len + win_frames - 1) // win_frames)
+                win_modes: list[str] = []
+                for wi in range(n_wins):
+                    w0 = s_start + wi * win_frames
+                    w1 = min(s_end - 1, w0 + win_frames - 1)
+                    # Sample 4 quick pairs inside this 2.2s window to compare Left vs Right lip motion
+                    pts = sorted(set(int(round(x)) for x in np.linspace(w0, w1, min(6, max(2, w1 - w0 + 1)))))
+                    l_energy = 0.0
+                    r_energy = 0.0
+                    prev_lp = None
+                    prev_rp = None
+                    for rf in pts:
+                        cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame + rf)
+                        ok_m, fr_m = cap.read()
+                        if not ok_m:
+                            continue
+                        lp = self._mouth_patch_gray(fr_m, l_mbox)
+                        rp = self._mouth_patch_gray(fr_m, r_mbox)
+                        if lp is not None and prev_lp is not None:
+                            l_energy += float(np.mean(cv2.absdiff(lp, prev_lp)))
+                        if rp is not None and prev_rp is not None:
+                            r_energy += float(np.mean(cv2.absdiff(rp, prev_rp)))
+                        prev_lp, prev_rp = lp, rp
+
+                    # Decide active speaker: >25% lip-motion advantage locks onto speaker; tied/both talking -> split!
+                    if l_energy > (r_energy * 1.25 + 1.5):
+                        win_modes.append("left")
+                    elif r_energy > (l_energy * 1.25 + 1.5):
+                        win_modes.append("right")
+                    else:
+                        win_modes.append("split")
+
+                prev_mode = ""
                 for local_i in range(shot_len):
-                    beat = (local_i // beat_frames) % 3
-                    is_cut = (local_i == 0 and shot_idx > 0) or (local_i > 0 and local_i % beat_frames == 0)
-                    if beat == 0:
-                        # Parallel stacked split-screen: BOTH speakers visible simultaneously!
+                    wi = min(n_wins - 1, local_i // win_frames)
+                    m_choice = win_modes[wi]
+                    is_cut = (local_i == 0 and shot_idx > 0) or (local_i > 0 and m_choice != prev_mode)
+                    prev_mode = m_choice
+                    if m_choice == "split":
                         track.append(FrameCrop(
                             center_x=lx,
                             center_y=ly,
@@ -233,11 +316,9 @@ class ActiveSpeakerTracker:
                             secondary_x=rx,
                             secondary_y=ry,
                         ))
-                    elif beat == 1:
-                        # Clean cut to Speaker A (left)
+                    elif m_choice == "left":
                         track.append(FrameCrop(center_x=lx, center_y=ly, is_cut=is_cut, mode="single"))
                     else:
-                        # Clean cut to Speaker B / other party reaction (right)
                         track.append(FrameCrop(center_x=rx, center_y=ry, is_cut=is_cut, mode="single"))
             else:
                 # Tripod-locked single-speaker framing (rock-steady median position)
