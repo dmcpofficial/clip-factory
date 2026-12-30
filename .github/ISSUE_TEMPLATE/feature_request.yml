@@ -1,0 +1,19 @@
+name: Feature Request
+description: Propose a new editing capability, preset, uploader improvement, or UI feature
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Workflow Goal
+      description: What clipping or publishing workflow would this improve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe how you'd like it to behave in the Studio UI or backend pipeline.
+    validations:
+      required: true

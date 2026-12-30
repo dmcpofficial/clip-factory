@@ -1,0 +1,36 @@
+name: Bug Report
+description: Report a rendering, AI planning, uploader, or Studio UI bug
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly and what you expected to happen.
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Area
+      options:
+        - Quick Clip (/manual)
+        - Review Queue & Fast Re-burn (/review)
+        - Channels & Uploader (/channels)
+        - Content Rewards Campaigns (/campaigns)
+        - Video Renderer / Face Tracker (FFmpeg / NVENC / MediaPipe)
+        - Workers & Storage Cleanup (/queue)
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Worker Logs / Traceback
+      description: Paste relevant lines from Workers & Logs (redact any personal URLs or keys).
+      render: text
+  - type: input
+    id: encoder
+    attributes:
+      label: GPU & Encoder
+      placeholder: "e.g. GTX 1060 6GB — h264_nvenc"

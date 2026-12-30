@@ -1,40 +1,80 @@
 <div align="center">
 
-# Clip Factory Studio
+<img src="docs/images/banner.svg" alt="Clip Factory Studio Banner" width="100%" />
 
-**Local-First AI Short-Form Video Production & Multi-Channel Automation Engine**
+<br/><br/>
 
-Turn long-form YouTube videos, podcasts, Google Drive / Dropbox footage, and Content Rewards campaigns into high-retention **9:16 YouTube Shorts & TikToks** — powered by **CUDA `faster-whisper`**, **Google Gemini**, **OpenCV YuNet + MediaPipe Face Mesh**, **FFmpeg `h264_nvenc` GPU encoding**, and **isolated Playwright browser profiles**.
-
+[![CI](https://github.com/dmcpofficial/clip-factory/actions/workflows/ci.yml/badge.svg)](https://github.com/dmcpofficial/clip-factory/actions/workflows/ci.yml)
+![Release](https://img.shields.io/badge/Release-v2.0.0_Studio-6366F1?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT-10B981?style=flat-square)
 ![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Studio_UI-009688?style=flat-square&logo=fastapi&logoColor=white)
 ![FFmpeg NVENC](https://img.shields.io/badge/GPU-h264__nvenc-76B900?style=flat-square&logo=nvidia&logoColor=white)
 ![Gemini AI](https://img.shields.io/badge/AI-Google_Gemini-4285F4?style=flat-square&logo=googlegemini&logoColor=white)
-![SQLite WAL](https://img.shields.io/badge/Database-SQLite_WAL-003B57?style=flat-square&logo=sqlite&logoColor=white)
 ![Platform](https://img.shields.io/badge/Platforms-YouTube_Shorts_%7C_TikTok-FF0000?style=flat-square)
+
+<p>
+  <strong>Local-first AI short-form video studio</strong> turning long-form YouTube videos, podcasts, Google Drive / Dropbox footage, and Content Rewards campaigns into high-retention <strong>9:16 YouTube Shorts &amp; TikToks</strong> — powered by CUDA <code>faster-whisper</code>, Google Gemini, OpenCV YuNet + MediaPipe Face Mesh, FFmpeg <code>h264_nvenc</code>, and isolated Playwright profiles.
+</p>
+
+<p>
+  <a href="#studio-interface">Screenshots</a> &bull;
+  <a href="#key-features">Features</a> &bull;
+  <a href="#quick-start-installation">Quick Start</a> &bull;
+  <a href="#complete-step-by-step-usage-guide">Usage Guide</a> &bull;
+  <a href="CHANGELOG.md">Changelog</a> &bull;
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
 </div>
 
 ---
 
+## Studio Interface
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/images/quick_clip.png" alt="Quick Clip / Growth Mode" />
+      <p align="center"><sub><strong>Quick Clip (<code>/manual</code>)</strong> — 3-Axis Auto Preset/Mood/Mode + collapsible Advanced Options</sub></p>
+    </td>
+    <td width="50%">
+      <img src="docs/images/review_queue.png" alt="Review Queue & Sticky Peak Upload Clock" />
+      <p align="center"><sub><strong>Review Queue (<code>/review</code>)</strong> — Decluttered 9:16 cards, ~2s Fast GPU Re-burn &amp; live Peak Upload Clock</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/images/channels.png" alt="Isolated Multi-Channel Summary Cards" />
+      <p align="center"><sub><strong>Channels (<code>/channels</code>)</strong> — Isolated YouTube &amp; TikTok profiles, US VPN status, quota bars &amp; Edit modal</sub></p>
+    </td>
+    <td width="50%">
+      <img src="docs/images/workers_logs.png" alt="Workers, Live 4-Stage Progress & Storage Cleanup" />
+      <p align="center"><sub><strong>Workers &amp; Logs (<code>/queue</code>)</strong> — Live 4-stage progress (Download/Transcribe/Face Track/Render) &amp; 1-click Disk Cleanup</sub></p>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## Table of Contents
 
-1. [What Clip Factory Does](#-what-clip-factory-does)
-2. [System Architecture](#-system-architecture)
-3. [Key Features](#-key-features)
+1. [What Clip Factory Does](#what-clip-factory-does)
+2. [System Architecture](#system-architecture)
+3. [Key Features](#key-features)
    - [Quick Clip / Growth Mode (3-Axis Auto AI Engine)](#1-quick-clip--growth-mode-3-axis-auto-ai-engine)
    - [Pro-Quality Video & Audio Engine](#2-pro-quality-video--audio-engine)
    - [Review Queue Power Controls & Fast GPU Re-Burn](#3-review-queue-power-controls--fast-gpu-re-burn)
    - [Content Rewards Campaign Analyzer & Dual Audit](#4-content-rewards-campaign-analyzer--dual-audit)
    - [Isolated Multi-Channel YouTube & TikTok Uploader](#5-isolated-multi-channel-youtube--tiktok-uploader)
    - [Workers, Live 4-Stage Progress & Auto Disk Cleanup](#6-workers-live-4-stage-progress--auto-disk-cleanup)
-4. [Hardware & Software Requirements](#-hardware--software-requirements)
-5. [Quick Start Installation](#-quick-start-installation)
-6. [Configuration (`.env`)](#-configuration-env)
-7. [Complete Step-by-Step Usage Guide](#-complete-step-by-step-usage-guide)
-8. [Custom Assets (Music, SFX, Fonts)](#-custom-assets-music-sfx-fonts)
-9. [Project Structure](#-project-structure)
-10. [Troubleshooting & Best Practices](#-troubleshooting--best-practices)
+4. [Hardware & Software Requirements](#hardware--software-requirements)
+5. [Quick Start Installation](#quick-start-installation)
+6. [Configuration (`.env`)](#configuration-env)
+7. [Complete Step-by-Step Usage Guide](#complete-step-by-step-usage-guide)
+8. [Custom Assets (Music, SFX, Fonts)](#custom-assets-music-sfx-fonts)
+9. [Project Structure](#project-structure)
+10. [Troubleshooting & Best Practices](#troubleshooting--best-practices)
 
 ---
 
@@ -341,6 +381,10 @@ clip-factory/
 - **Never Commit Sensitive or Media Files:** `.gitignore` automatically blocks `.env`, `.venv/`, `storage/` (raw videos, rendered clips, transcripts, SQLite DBs, browser profiles), `*.mp4`, `*.wav`, and downloaded B-roll caches.
 
 ---
+
+## License
+
+Released under the [MIT License](LICENSE). See [SECURITY.md](SECURITY.md) for local-first privacy details and [CONTRIBUTING.md](CONTRIBUTING.md) to contribute.
 
 <div align="center">
 Built for fast, local-first short-form content automation.
