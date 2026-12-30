@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 
 from config import settings
 from db.database import init_db
@@ -30,9 +32,12 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="Clip Factory — Automated Clipping & Content Rewards Pipeline",
-    version="1.0.0",
+    version="2.0.0",
     lifespan=lifespan,
 )
+_STATIC_DIR = Path(__file__).resolve().parent / "web" / "static"
+if _STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 app.include_router(web_router)
 
 

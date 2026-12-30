@@ -54,9 +54,18 @@ from workers.upload_worker import upload_worker
 
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 router = APIRouter()
+
+
+@router.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    ico_path = STATIC_DIR / "favicon.ico"
+    if not ico_path.exists():
+        raise HTTPException(status_code=404, detail="Favicon not found")
+    return FileResponse(str(ico_path), media_type="image/x-icon")
 
 # Holds unconfirmed 1-URL analyzer previews in memory until user clicks "Proceed" or "Cancel"
 PENDING_ANALYSES: dict[str, dict[str, Any]] = {}
