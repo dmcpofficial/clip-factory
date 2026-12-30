@@ -6,6 +6,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [2.1.0] — Depth Layering, Local Storage Manager & Zero-Lag Studio
+
+### Added
+- **Depth Layering (Text Behind Speaker) (`modules/depth_layer.py`):**
+  - Fast, zero-CUDA-conflict MediaPipe Selfie Segmentation (`selfie_segmenter.tflite`) with optional Robust Video Matting ONNX (`DEPTH_MODEL="rvm_onnx"`), temporal EMA smoothing (`alpha=0.65`), morphological cleanup, and `5px` Gaussian edge feathering.
+  - Selective-window segmentation ONLY on active `depth_beats` (2.2–3.2s per beat), automatic 3-frame geometry & readability guard (skips split-screen/wide shots, verifies `18%–68%` speaker area + headroom, crown-anchors headline placement), and 3-layer cinema compositing with `Anton-Regular.ttf` + subtle background bokeh/darken.
+  - Integrated into `ai_planner.py` (`depth_beats`), Quick Clip Advanced Options toggle, Review Queue per-clip toggle + headline override, and `Depth Text: N` metadata indicator.
+- **Local Storage Manager (`/storage` & `modules/storage_manager.py`):**
+  - Iterative, symlink-safe `os.scandir()` 6-category disk breakdown, Top 15 Largest Files table, safe 1-click cleanups (never touching active jobs, Review/Saved clips, transcripts, or Playwright login cookies), live **Top-Bar Disk Pill**, persistent SQLite auto-cleanup rules, and automatic **Low-Disk Safety Guard** (`MIN_FREE_DISK_GB = 5.0`).
+- **Live System Telemetry (`modules/system_monitor.py`):**
+  - Zero-dependency background daemon sampler displaying live **CPU %**, **GPU % + VRAM + °C temp**, and **RAM % (used/total GB)** in the Studio sidebar.
+- **Global Lock / Slide Peak Upload Clock & Brand Polish:**
+  - Moved the Peak Upload Clock into a global right-hand panel across all pages with persistent **Locked ↔ Slide** toggle, right-edge slide handle, and live top-bar countdown pill.
+  - Designed custom **Clip Factory Studio** logo in Canva, generated multi-size `.ico`/`.png` favicons & Desktop shortcut icon, updated GitHub SVG banner, and added an **About & Docs** modal + creator credits for **Chamod Pasindu (`@dmcpofficial`)**.
+
+### Performance
+- Cached FFmpeg NVENC probe (`@lru_cache`), moved CPU/GPU/RAM sampling off the HTTP event loop, added 15s TTL caching on `/storage` scans, and added sidebar hover prefetching + tactile button feedback (`/api/health`: `384 ms → 3.7 ms`, `/storage`: `541 ms → 4.6 ms`, `/queue`: `333 ms → 34.7 ms`).
+
+---
+
 ## [2.0.0] — Clip Factory Studio
 
 ### Added
