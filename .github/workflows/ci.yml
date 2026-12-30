@@ -1,0 +1,83 @@
+name: Clip Factory CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install lightweight verification dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install jinja2 pydantic pydantic-settings
+
+      - name: Syntax check all Python modules
+        working-directory: clip_factory
+        run: |
+          python -m compileall -q main.py config.py db modules workers web
+
+      - name: Validate all Jinja2 templates parse cleanly
+        working-directory: clip_factory
+        run: |
+          python - <<'EOF'
+          from pathlib import Path
+          from jinja2 import Environment, FileSystemLoader
+
+          env = Environment(loader=FileSystemLoader("web/templates"))
+          templates = sorted(Path("web/templates").glob("*.html"))
+          assert templates, "No Jinja2 templates found!"
+          for tmpl in templates:
+              src = tmpl.read_text(encoding="utf-8")
+              env.parse(src)
+              assert "&amp;#" not in src, f"Double-escaped entity in {tmpl.name}"
+              print(f"OK: {tmpl.name}")
+          EOF
+
+      - name: Verify Preset / Mood / Mode engine integrity
+        working-directory: clip_factory
+        env:
+          PYTHONPATH: .
+        run: |
+          python - <<'EOF'
+          from modules.growth_presets import (
+              CONTENT_PRESETS,
+              MOOD_PROFILES,
+              MODE_PROFILES,
+              resolve_preset_profile,
+              resolve_mood_profile,
+              resolve_mode_profile,
+          )
+
+          assert set(CONTENT_PRESETS.keys()) == {"podcast", "value", "hype", "curiosity"}
+          assert set(MOOD_PROFILES.keys()) == {"dark", "hype", "clean", "curious", "raw"}
+          assert set(MODE_PROFILES.keys()) == {"viral", "clean_pro", "story", "raw"}
+          assert MOOD_PROFILES["raw"]["allow_music"] is False
+          assert MODE_PROFILES["story"]["enable_jump_cuts"] is False
+          assert MODE_PROFILES["raw"]["enable_hook_banner"] is False
+          assert resolve_preset_profile("podcast")["accent_color"] == "#FFE600"
+          assert resolve_mood_profile("dark")["music_db"] == -23.0
+          assert resolve_mode_profile("viral")["jump_cut_gap_sec"] == 0.35
+          print("OK: Preset / Mood / Mode profiles validated")
+          EOF
+
+      - name: Verify no forbidden media or secret files tracked in Git
+        run: |
+          BAD=$(git ls-files | grep -E '\.(mp4|mov|mkv|webm|wav|mp3|m4a|db|sqlite|env)$|(^|/)storage/|(^|/)\.venv/' || true)
+          if [ -n "$BAD" ]; then
+            echo "ERROR: Forbidden files tracked in Git:"
+            echo "$BAD"
+            exit 1
+          fi
+          echo "OK: Zero forbidden media/secret files tracked"
