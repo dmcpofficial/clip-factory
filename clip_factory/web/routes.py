@@ -22,6 +22,7 @@ from db.database import (
     safe_json_loads,
 )
 from modules.account_profile import load_account_profile, save_account_profile
+from modules.ai_planner import regenerate_clip_metadata
 from modules.campaign_hunter import (
     CRLoginRequiredError,
     get_cr_session_status,
@@ -1155,6 +1156,89 @@ async def rerender_clip_with_style(
     )
     dest = f"/review?view={return_view}" if return_view in ("saved", "uploaded") else "/review"
     return RedirectResponse(url=dest, status_code=303)
+
+
+@router.post("/api/clips/{clip_id}/regenerate-metadata")
+async def api_regenerate_clip_metadata(clip_id: int):
+    """Fast text-only Gemini call to refresh Title & Description (+ niche hashtags) without re-rendering video."""
+    async with get_db() as db:
+        clip = await fetch_one_dict(
+            db,
+            """
+            SELECT cl.*, sv.title AS source_title, sv.transcript_path,
+                   c.name AS campaign_name, c.platform_url AS campaign_url, c.rules_json AS campaign_rules_json
+            FROM clips cl
+            JOIN source_videos sv ON sv.id = cl.source_video_id
+            JOIN campaigns c ON c.id = cl.campaign_id
+            WHERE cl.id = ?
+            """,
+            (clip_id,),
+        )
+        if not clip:
+            raise HTTPException(status_code=404, detail="Clip not found")
+
+    plan = safe_json_loads(clip.get("plan_json"), {})
+    camp_rules = safe_json_loads(clip.get("campaign_rules_json"), {})
+    is_manual_clip = str(clip.get("campaign_url") or "").startswith("manual://")
+    preset_key = str(clip.get("resolved_preset") or plan.get("resolved_preset") or "podcast").strip().lower()
+    plat = str(clip.get("target_platform") or "youtube").strip().lower() or "youtube"
+
+    # Extract spoken transcript for this exact clip window
+    clip_transcript = ""
+    r_words = plan.get("rendered_words")
+    if isinstance(r_words, list) and r_words:
+        clip_transcript = " ".join(str(w.get("word") or "").strip() for w in r_words if str(w.get("word") or "").strip())
+    if not clip_transcript and clip.get("transcript_path"):
+        tr_p = Path(str(clip["transcript_path"]))
+        if tr_p.exists():
+            try:
+                tr_data = safe_json_loads(tr_p.read_text(encoding="utf-8"), {})
+                s0, e0 = float(clip["start_sec"]), float(clip["end_sec"])
+                w_list = tr_data.get("words") or []
+                if w_list:
+                    clip_transcript = " ".join(
+                        str(w.get("word") or "").strip()
+                        for w in w_list
+                        if float(w.get("end", 0)) > s0 and float(w.get("start", 0)) < e0
+                    )
+                else:
+                    segs = tr_data.get("segments") or []
+                    clip_transcript = " ".join(
+                        str(s.get("text") or "").strip()
+                        for s in segs
+                        if float(s.get("end", 0)) > s0 and float(s.get("start", 0)) < e0
+                    )
+            except Exception:
+                pass
+    if not clip_transcript:
+        clip_transcript = f"{clip.get('hook_text') or ''} {clip.get('title') or ''} {clip.get('description') or ''}".strip()
+
+    try:
+        meta = await asyncio.to_thread(
+            regenerate_clip_metadata,
+            clip_transcript=clip_transcript,
+            video_title=str(clip.get("source_title") or ""),
+            campaign_name=str(clip.get("campaign_name") or ""),
+            preset_key=preset_key,
+            current_title=str(clip.get("title") or ""),
+            campaign_rules=camp_rules,
+            platform=plat,
+            is_manual_clip=is_manual_clip,
+        )
+    except Exception as exc:
+        return JSONResponse({"ok": False, "error": str(exc)[:260]}, status_code=500)
+
+    new_title = meta["title"]
+    new_desc = meta["description"]
+    async with get_db() as db:
+        await db.execute(
+            "UPDATE clips SET title = ?, description = ?, updated_at = datetime('now') WHERE id = ?",
+            (new_title, new_desc, clip_id),
+        )
+        await db.commit()
+
+    await log_job("web", "regenerate_metadata", f"Regenerated title & description for Clip #{clip_id}", ref_id=clip_id)
+    return JSONResponse({"ok": True, "title": new_title, "description": new_desc})
 
 
 @router.post("/api/clips/{clip_id}/fast-reburn")

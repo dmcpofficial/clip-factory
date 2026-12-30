@@ -96,11 +96,181 @@ class ProofreadResult(BaseModel):
     fixes: list[WordFix] = Field(default_factory=list, description="ONLY words that need spelling/proper-noun/tech-term fixes.")
 
 
+class ClipMetadataResult(BaseModel):
+    title: str = Field(
+        description="Punchy, natural casual American English YouTube Shorts / TikTok title (40-60 characters, curiosity hook, NO ALL-CAPS spam, NO robotic AI phrasing)."
+    )
+    description: str = Field(
+        description="1-2 short natural lines about the clip (mentioning speaker/topic for SEO) + a short engagement question + 3-5 targeted niche/topic hashtags at the end (NO #fyp/#foryou/#viral/#trending/#USA/#America)."
+    )
+
+
+BANNED_SPAM_HASHTAGS: set[str] = {
+    "fyp",
+    "foryou",
+    "foryoupage",
+    "viral",
+    "viralshorts",
+    "trending",
+    "usa",
+    "america",
+}
+
+PRESET_COPY_VOICES: dict[str, str] = {
+    "podcast": "Conversational, candid US podcast clip tone — sounds like a real listener sharing a standout moment (e.g. 'He didn't hold back on why most deals fall apart').",
+    "value": "Sharp, grounded US business/finance tone — clear practical takeaway without cheesy guru hype (e.g. 'The one hiring rule that saved his company millions').",
+    "hype": "Punchy, real US discipline/mindset tone — gritty and authentic, zero cringe buzzwords (e.g. 'Why nobody talks about the boring side of winning').",
+    "curiosity": "Intriguing, casual US explainer tone — sparks genuine curiosity without clickbait (e.g. 'The strange reason your brain hates starting hard tasks').",
+}
+
+
+def _human_metadata_rules_block(preset_key: str | None = None) -> str:
+    pk = str(preset_key or "podcast").strip().lower()
+    voice = PRESET_COPY_VOICES.get(pk, PRESET_COPY_VOICES["podcast"])
+    return (
+        "TITLE & DESCRIPTION RULES (NATURAL HUMAN US ENGLISH — STRICT):\n"
+        f"- VOICE ({pk.upper()}): {voice}\n"
+        "- `title`: Strictly 40–60 characters. Punchy curiosity hook in casual American English. "
+        "NO ALL-CAPS spam (normal sentence case or light title case only; acronyms like CEO/AI/US are fine). No hashtags in title.\n"
+        "- `description`: 1–2 short, natural lines about what happens in the clip (mentioning the speaker/topic naturally for SEO) "
+        "+ 1 short casual engagement question (e.g. 'Would you agree with this?' or 'Do you think he's right?') "
+        "+ 3–5 targeted niche/topic hashtags at the very end (e.g. '#howardlutnick #businessstories #entrepreneurship #shorts').\n"
+        "- BANNED ROBOTIC AI PHRASES (NEVER USE): 'shares the incredible story', 'reveals staggering details', "
+        "'in this video', 'ultimate guide', 'dives deep into', 'breaks down the shocking truth', 'you won\\'t believe'.\n"
+        "- BANNED SPAM HASHTAGS (NEVER USE): #fyp, #foryou, #foryoupage, #viral, #viralshorts, #trending, #USA, #America.\n"
+    )
+
+
+def _sanitize_human_metadata(
+    title: str,
+    description: str,
+    *,
+    required_hashtags: list[str] | None = None,
+) -> tuple[str, str]:
+    """Strip banned spam hashtags (unless explicitly required by a campaign) and tame ALL-CAPS title spam."""
+    req_low = {str(x).strip().lower().lstrip("#") for x in (required_hashtags or []) if str(x).strip()}
+    blocked = BANNED_SPAM_HASHTAGS - req_low
+
+    t = re.sub(r"\s+", " ", (title or "")).strip()
+    # Soften full ALL-CAPS titles (preserve genuine short acronyms only)
+    alpha_chars = [c for c in t if c.isalpha()]
+    if len(alpha_chars) >= 8 and sum(1 for c in alpha_chars if c.isupper()) / len(alpha_chars) > 0.72:
+        acronyms = {"AI", "CEO", "CFO", "CTO", "COO", "US", "UK", "EU", "TV", "VC", "IQ", "ROI", "IPO", "MBA", "GDP", "FBI", "CIA", "NFL", "NBA", "UFC", "DIY", "NFT", "SaaS"}
+        words = t.split()
+        fixed_words = [
+            w if re.sub(r"[^A-Za-z]", "", w) in acronyms else (w.capitalize() if idx == 0 else w.lower())
+            for idx, w in enumerate(words)
+        ]
+        t = " ".join(fixed_words)
+    # Remove any accidental hashtags from title
+    t = re.sub(r"(?<!\w)#[A-Za-z0-9_]+", "", t).strip()
+    t = re.sub(r"\s{2,}", " ", t).strip()
+
+    d = (description or "").strip()
+
+    def _strip_spam_tag(m: re.Match[str]) -> str:
+        tok = m.group(0)[1:].lower()
+        return "" if tok in blocked else m.group(0)
+
+    d = re.sub(r"(?<!\w)#[A-Za-z0-9_]+", _strip_spam_tag, d)
+    d = "\n".join(re.sub(r"[ \t]{2,}", " ", ln).strip() for ln in d.splitlines()).strip()
+    d = re.sub(r"\n{3,}", "\n\n", d)
+    return t, d
+
+
+def regenerate_clip_metadata(
+    *,
+    clip_transcript: str,
+    video_title: str = "",
+    campaign_name: str = "",
+    preset_key: str = "podcast",
+    current_title: str = "",
+    campaign_rules: dict[str, Any] | None = None,
+    platform: str = "youtube",
+    is_manual_clip: bool = True,
+) -> dict[str, str]:
+    """
+    Fast text-only Gemini call that refreshes ONLY `title` and `description` (with hashtags)
+    in natural, human-sounding American English without re-rendering the video.
+    """
+    if not settings.gemini_api_key:
+        raise RuntimeError("GEMINI_API_KEY is not configured.")
+
+    rules = campaign_rules or {}
+    pk = str(preset_key or "podcast").strip().lower()
+    if pk not in PRESET_COPY_VOICES:
+        pk = "podcast"
+
+    req_title = str(rules.get("required_title_text") or "").strip()
+    req_desc = sanitize_required_description_text(str(rules.get("required_description_text") or ""))
+    forbid_hashtags = bool(rules.get("forbid_hashtags", False))
+    forbid_mentions = bool(rules.get("forbid_mentions", False))
+    req_hashtags = [] if forbid_hashtags else [str(x).strip() for x in (rules.get("required_hashtags") or []) if str(x).strip()]
+    mbp = rules.get("required_mentions_by_platform") if isinstance(rules.get("required_mentions_by_platform"), dict) else {}
+    plat_mentions = [str(m).strip() for m in (mbp.get(platform.lower()) or []) if str(m).strip()]
+    req_mentions = [] if forbid_mentions else (plat_mentions or [str(m).strip() for m in (rules.get("required_mentions") or []) if str(m).strip()])
+
+    cr_constraints = ""
+    if not is_manual_clip:
+        if req_title:
+            cr_constraints += f"- Must include in title: {req_title}\n"
+        if req_desc:
+            cr_constraints += f"- Must include in description: {req_desc}\n"
+        if req_hashtags:
+            cr_constraints += f"- Required hashtags: {req_hashtags}\n"
+        if req_mentions:
+            cr_constraints += f"- Required @mentions: {req_mentions}\n"
+        if forbid_hashtags:
+            cr_constraints += "- STRICT: Do NOT include ANY #hashtags.\n"
+        if forbid_mentions:
+            cr_constraints += "- STRICT: Do NOT include ANY @mentions.\n"
+        if rules.get("no_clickbait"):
+            cr_constraints += "- STRICT: Stay 100% truthful to what was actually said; zero clickbait.\n"
+
+    prompt = (
+        "Write a fresh, natural YouTube Shorts / TikTok `title` and `description` (with targeted hashtags at the end) "
+        "for this short video clip. Return ONLY `title` and `description`.\n\n"
+        f"{_human_metadata_rules_block(pk)}\n"
+        + (f"CAMPAIGN CONSTRAINTS:\n{cr_constraints}\n" if cr_constraints else "")
+        + f"SOURCE VIDEO / TOPIC: {video_title or campaign_name or 'Short clip'}\n"
+        + (f"PREVIOUS TITLE (write a fresh, noticeably better angle): {current_title}\n" if current_title else "")
+        + f"\nSPOKEN CLIP TRANSCRIPT:\n{(clip_transcript or '')[:3500]}\n"
+    )
+
+    resp = generate_content_with_fallback(
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=ClipMetadataResult,
+            temperature=0.75,
+        ),
+    )
+    res = ClipMetadataResult.model_validate_json(resp.text)
+    title = (res.title or "").strip()
+    desc = (res.description or "").strip()
+
+    title, desc = _sanitize_human_metadata(title, desc, required_hashtags=req_hashtags)
+    if not is_manual_clip:
+        if req_title and req_title.lower() not in title.lower():
+            cand = f"{title} | {req_title}"
+            title = cand[:95] if len(cand) <= 95 else f"{req_title}: {title}"[:95]
+        if req_desc and req_desc.lower() not in desc.lower():
+            desc = f"{desc}\n{req_desc}".strip()
+        title, desc = enforce_strict_tags_and_mentions(
+            title,
+            desc,
+            rules,
+            platform=platform,
+            audience_hashtags=None,
+        )
+    return {"title": title[:100], "description": desc}
+
+
 class PlannedClip(BaseModel):
-    title: str = Field(description="High-CTR YouTube Shorts title under 75 chars (natural American English).")
+    title: str = Field(description="Punchy 40-60 char casual American English curiosity hook (no ALL-CAPS spam, no robotic AI phrases, no hashtags).")
     hook_text: str = Field(description="Opening 2-second hook line to verify strong retention.")
     hook_banner_text: str = Field(default="", description="Punchy 3-6 word top hook banner shown for first 3.5s (e.g. 'How He Made $10M').")
-    description: str = Field(description="Natural American English Shorts description including relevant hashtags.")
+    description: str = Field(description="1-2 short natural US-English lines (mentioning speaker/topic for SEO) + a short engagement question + 3-5 targeted niche hashtags at the end (no #fyp/#foryou/#viral/#trending/#USA/#America).")
     tags: list[str] = Field(default_factory=list, description="5-10 relevant Shorts hashtags/tags.")
     emphasis_words: list[str] = Field(default_factory=list, description="4-10 exact power words/numbers spoken in this clip to highlight larger & bolder in subtitles.")
     zoom_beats: list[float] = Field(default_factory=list, description="Relative timestamps (seconds from clip start, every 5-7s on punchlines/emphasis) for smooth 1.0x->1.12x punch-in zooms & soft pop SFX.")
@@ -894,8 +1064,8 @@ def plan_viral_clips(
                 "  * `depth_beats`: Optional 1–2 massive 'Text Behind Speaker' beats (2.2–3.2s each): Beat 1 opening hook at `at_sec=0.2` (2–3 ultra-short punchy words like '99% FAIL', '$10M SECRET', 'STOP WAITING', color_style='white'); Beat 2 mid-clip climax/stat (1–2 words or big number like 'DISCIPLINE', '$500K', 'NO EXCUSES', color_style='accent').\n"
                 "  * `zoom_beats`: 3–6 relative timestamps (seconds from clip start, roughly every 5–7s on key punchlines/emphasis) for smooth punch-in zooms & SFX.\n"
                 "  * `broll_cues`: 1–2 short 2–3 word stock search keywords + relative timestamps (2.5s each) for visual variety.\n"
-                "  * `title`, `description`, `tags`: Natural American English, YouTube Shorts optimized (include 3–5 relevant hashtags).\n"
-                f"{music_instruction}\n\n"
+                + _human_metadata_rules_block(resolved_preset_key or "podcast")
+                + f"{music_instruction}\n\n"
                 f"TRANSCRIPT:\n{chunk_text}"
             )
         else:
@@ -940,6 +1110,7 @@ def plan_viral_clips(
                 )
                 + f"{zoom_instruction}\n"
                 f"{broll_instruction}\n"
+                f"{_human_metadata_rules_block('podcast')}"
                 f"{music_instruction}\n\n"
                 f"TRANSCRIPT:\n{chunk_text}"
             )
@@ -1189,13 +1360,14 @@ def plan_viral_clips(
                     item["broll_cues"] = []
                 if not style_profile["allow_popups"]:
                     item["popup_cues"] = []
-            # Hard-enforce required title text, description text, and STRICT @mention / #hashtag allow/forbid rules
+            # Hard-enforce human US-style metadata (strip spam hashtags & ALL-CAPS) + CR tag/mention rules
             title = str(item.get("title") or "").strip()
+            desc = str(item.get("description") or "").strip()
+            title, desc = _sanitize_human_metadata(title, desc, required_hashtags=required_hashtags)
             if required_title_text and required_title_text.lower() not in title.lower():
                 candidate_title = f"{title} | {required_title_text}"
                 title = candidate_title[:95] if len(candidate_title) <= 95 else f"{required_title_text}: {title}"[:95]
 
-            desc = str(item.get("description") or "").strip()
             if required_desc_text and required_desc_text.lower() not in desc.lower():
                 desc = f"{desc}\n{required_desc_text}".strip()
 
@@ -1204,8 +1376,9 @@ def plan_viral_clips(
                 desc,
                 rules,
                 platform=primary_platform,
-                audience_hashtags=audience_hashtags,
+                audience_hashtags=[] if is_manual_mode else audience_hashtags,
             )
+            title, desc = _sanitize_human_metadata(title, desc, required_hashtags=required_hashtags)
             item["title"] = title
             item["description"] = desc
 

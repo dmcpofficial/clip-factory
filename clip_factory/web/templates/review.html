@@ -195,7 +195,12 @@
               <label class="text-[11px] font-medium text-[#A1A1AA]">Title / Hook</label>
               <div class="flex items-center gap-2">
                 <span class="cf-title-len text-[10px] font-mono text-[#71717A]">{{ (clip.title or '')|length }}/100</span>
-                <button type="button" onclick="cfCopyText(this.closest('div').parentElement.nextElementSibling.value, 'Title')"
+                <button type="button" onclick="cfRegenerateMeta({{ clip.id }}, this)"
+                        title="Fast text-only AI refresh of Title & Description (no video re-render)"
+                        class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-[#27272A] bg-[#18181B] hover:bg-[#27272A] text-[10px] font-medium text-[#C7D2FE] hover:text-white transition">
+                  &#8635; Regenerate
+                </button>
+                <button type="button" onclick="cfCopyText(this.closest('form').querySelector('input[name=title]').value, 'Title')"
                         class="text-[10px] font-medium text-[#A1A1AA] hover:text-[#FAFAFA] transition">
                   Copy
                 </button>
@@ -209,10 +214,17 @@
           <div>
             <div class="flex items-center justify-between mb-1">
               <label class="text-[11px] font-medium text-[#A1A1AA]">Description &amp; Hashtags</label>
-              <button type="button" onclick="cfCopyText(this.closest('div').nextElementSibling.value, 'Description')"
-                      class="text-[10px] font-medium text-[#A1A1AA] hover:text-[#FAFAFA] transition">
-                Copy
-              </button>
+              <div class="flex items-center gap-2">
+                <button type="button" onclick="cfRegenerateMeta({{ clip.id }}, this)"
+                        title="Fast text-only AI refresh of Title & Description (no video re-render)"
+                        class="text-[10px] font-medium text-[#818CF8] hover:text-[#C7D2FE] transition">
+                  &#8635; Regenerate
+                </button>
+                <button type="button" onclick="cfCopyText(this.closest('form').querySelector('textarea[name=description]').value, 'Description')"
+                        class="text-[10px] font-medium text-[#A1A1AA] hover:text-[#FAFAFA] transition">
+                  Copy
+                </button>
+              </div>
             </div>
             <textarea name="description" rows="2" class="cf-input !py-1.5 !text-xs leading-relaxed">{{ clip.description }}</textarea>
           </div>
@@ -438,6 +450,44 @@
 </div>
 
 <script>
+  async function cfRegenerateMeta(clipId, btn) {
+    const card = document.getElementById(`clip-card-${clipId}`);
+    const titleInp = card ? card.querySelector('input[name="title"]') : null;
+    const descTa = card ? card.querySelector('textarea[name="description"]') : null;
+    const lenEl = card ? card.querySelector('.cf-title-len') : null;
+    const origHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<span class="cf-spinner"></span>Refreshing...';
+    }
+    try {
+      const res = await fetch(`/api/clips/${clipId}/regenerate-metadata`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        if (window.cfToast) window.cfToast(data.error || 'Could not regenerate title/description');
+        return;
+      }
+      if (titleInp && data.title) {
+        titleInp.value = data.title;
+        if (lenEl) {
+          lenEl.textContent = `${data.title.length}/100`;
+          lenEl.classList.toggle('text-amber-400', data.title.length >= 90);
+        }
+      }
+      if (descTa && data.description) {
+        descTa.value = data.description;
+      }
+      if (window.cfToast) window.cfToast(`Clip #${clipId} title & description refreshed`);
+    } catch (err) {
+      if (window.cfToast) window.cfToast('Network error regenerating metadata');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = origHtml;
+      }
+    }
+  }
+
   async function cfFastReburn(clipId, startDelta, endDelta, btn) {
     const hookEl = document.getElementById(`reburn-hook-${clipId}`);
     const subsEl = document.getElementById(`reburn-subs-${clipId}`);
