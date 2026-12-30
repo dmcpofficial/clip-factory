@@ -455,11 +455,7 @@
     const titleInp = card ? card.querySelector('input[name="title"]') : null;
     const descTa = card ? card.querySelector('textarea[name="description"]') : null;
     const lenEl = card ? card.querySelector('.cf-title-len') : null;
-    const origHtml = btn ? btn.innerHTML : '';
-    if (btn) {
-      btn.disabled = true;
-      btn.innerHTML = '<span class="cf-spinner"></span>Refreshing...';
-    }
+    if (window.cfSetBtnLoading) window.cfSetBtnLoading(btn, true);
     try {
       const res = await fetch(`/api/clips/${clipId}/regenerate-metadata`, { method: 'POST' });
       const data = await res.json();
@@ -481,10 +477,7 @@
     } catch (err) {
       if (window.cfToast) window.cfToast('Network error regenerating metadata');
     } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = origHtml;
-      }
+      if (window.cfSetBtnLoading) window.cfSetBtnLoading(btn, false);
     }
   }
 
@@ -494,11 +487,7 @@
     const statusEl = document.getElementById(`reburn-status-${clipId}`);
     const boundsEl = document.getElementById(`reburn-bounds-${clipId}`);
     const card = document.getElementById(`clip-card-${clipId}`);
-    const origHtml = btn ? btn.innerHTML : '';
-    if (btn) {
-      btn.disabled = true;
-      btn.innerHTML = '<span class="cf-spinner"></span>Re-burning...';
-    }
+    if (window.cfSetBtnLoading) window.cfSetBtnLoading(btn, true);
     if (statusEl) {
       statusEl.className = 'text-[11px] text-amber-300 truncate';
       statusEl.textContent = 'Burning overlays on GPU...';
@@ -552,10 +541,7 @@
         statusEl.textContent = 'Network error during re-burn';
       }
     } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = origHtml;
-      }
+      if (window.cfSetBtnLoading) window.cfSetBtnLoading(btn, false);
     }
   }
 
@@ -636,16 +622,12 @@
       form.addEventListener('submit', async (e) => {
         const submitter = e.submitter;
         if (submitter && submitter.getAttribute('formaction')) {
-          submitter.disabled = true;
-          submitter.innerHTML = `<span class="cf-spinner"></span>${submitter.textContent.trim()}`;
+          if (window.cfSetBtnLoading) window.cfSetBtnLoading(submitter, true);
           return;
         }
         e.preventDefault();
         const clipId = form.getAttribute('data-approve-clip-id');
-        if (submitter) {
-          submitter.disabled = true;
-          submitter.innerHTML = '<span class="cf-spinner"></span>Approving...';
-        }
+        if (submitter && window.cfSetBtnLoading) window.cfSetBtnLoading(submitter, true);
         try {
           await fetch(form.action, {
             method: 'POST',
