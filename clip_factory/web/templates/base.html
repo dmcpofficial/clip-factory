@@ -536,6 +536,11 @@
             </div>
           </div>
 
+          <!-- Network -->
+          <div class="flex items-center justify-between text-[10px] font-mono gap-1">
+            <span class="text-[#A1A1AA]">NET</span>
+            <span class="text-[#FAFAFA] font-semibold">&#8595; <span id="sys-net-down">0 KB/s</span> &nbsp;&#8593; <span id="sys-net-up">0 KB/s</span></span>
+          </div>
           <!-- RAM -->
           <div class="space-y-1">
             <div class="flex items-center justify-between text-[10px] font-mono gap-1">
@@ -1090,6 +1095,11 @@
           if (data.system) {
             const sys = data.system;
             const barTone = (p, base) => p >= 90 ? 'bg-rose-400' : (p >= 75 ? 'bg-amber-400' : base);
+            const fmtSp = b => { b = Number(b||0); return b >= 1048576 ? (b/1048576).toFixed(1)+' MB/s' : Math.round(b/1024)+' KB/s'; };
+            const net = sys.net || {};
+            const nd = document.getElementById('sys-net-down'), nu = document.getElementById('sys-net-up');
+            if (nd) nd.textContent = fmtSp(net.down_bps);
+            if (nu) nu.textContent = fmtSp(net.up_bps);
             const cpuPct = Math.max(0, Math.min(100, Number(sys.cpu_pct || 0)));
             const cpuVal = document.getElementById('sys-cpu-val');
             const cpuBar = document.getElementById('sys-cpu-bar');

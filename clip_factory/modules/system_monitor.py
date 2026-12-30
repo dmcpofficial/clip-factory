@@ -169,12 +169,53 @@ def _read_gpu_stats() -> dict[str, Any]:
     return {"available": False, "name": "", "pct": 0.0, "vram_used_gb": 0.0, "vram_total_gb": 0.0, "vram_pct": 0.0, "temp_c": None}
 
 
+_NET_PREV = {"t": 0.0, "rx": 0, "tx": 0}
+
+
+def _read_net_totals() -> tuple[int, int]:
+    """Total bytes received/sent across non-loopback interfaces (Windows GetIfTable)."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        size = wintypes.ULONG(0)
+        ctypes.windll.iphlpapi.GetIfTable(None, ctypes.byref(size), False)
+        buf = ctypes.create_string_buffer(size.value)
+        if ctypes.windll.iphlpapi.GetIfTable(buf, ctypes.byref(size), False) != 0:
+            return 0, 0
+        n = int.from_bytes(buf.raw[0:4], "little")
+        rx = tx = 0
+        row = 860
+        for i in range(n):
+            b = buf.raw[4 + i * row: 4 + (i + 1) * row]
+            itype = int.from_bytes(b[516:520], "little")
+            if itype == 24:  # loopback
+                continue
+            rx += int.from_bytes(b[552:556], "little")
+            tx += int.from_bytes(b[576:580], "little")
+        return rx, tx
+    except Exception:
+        return 0, 0
+
+
+def _read_net_speed() -> dict[str, float]:
+    now = time.monotonic()
+    rx, tx = _read_net_totals()
+    p = _NET_PREV
+    down = up = 0.0
+    if p["t"] and now > p["t"] and rx >= p["rx"] and tx >= p["tx"]:
+        dt = now - p["t"]
+        down = (rx - p["rx"]) / dt
+        up = (tx - p["tx"]) / dt
+    p.update(t=now, rx=rx, tx=tx)
+    return {"down_bps": round(down), "up_bps": round(up)}
+
+
 def _sample_once() -> dict[str, Any]:
     global _CACHE_TS, _CACHE_DATA
     cpu_pct = _read_cpu_percent()
     ram = _read_ram_stats()
     gpu = _read_gpu_stats()
-    data = {"cpu_pct": cpu_pct, "ram": ram, "gpu": gpu}
+    data = {"cpu_pct": cpu_pct, "ram": ram, "gpu": gpu, "net": _read_net_speed()}
     with _LOCK:
         _CACHE_TS = time.monotonic()
         _CACHE_DATA = data

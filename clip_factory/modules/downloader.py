@@ -393,7 +393,7 @@ def _download_gdrive(
         if not video_entries:
             if image_entries and campaign_id is not None:
                 if on_progress:
-                    on_progress(50.0, f"Detected {len(image_entries)} logo/image file(s) (0 videos) — saving as Brand Assets...")
+                    on_progress(50.0, f"Detected {len(image_entries)} logo/image file(s) (0 videos) â€” saving as Brand Assets...")
                 saved = download_brand_assets([url], campaign_id=campaign_id)
                 n_logos = len(saved.get("logo_paths") or [])
                 n_photos = len(saved.get("photo_paths") or [])
@@ -458,7 +458,7 @@ def _download_gdrive(
                         photo_count += 1
 
         if on_progress:
-            on_progress(3.0, f"Found {rel_path.name} in Drive folder — starting download...")
+            on_progress(3.0, f"Found {rel_path.name} in Drive folder â€” starting download...")
     else:
         # Extract canonical Drive file ID (works cleanly with gdown 7.x which removed fuzzy=True)
         m_id = re.search(r"/file/d/([A-Za-z0-9_-]{10,})", url) or re.search(r"[?&]id=([A-Za-z0-9_-]{10,})", url)
@@ -625,12 +625,12 @@ def _download_ytdlp(
             if eta is not None and isinstance(eta, (int, float)) and eta >= 0:
                 mins, secs = divmod(int(eta), 60)
                 parts.append(f"ETA {mins}m {secs:02d}s" if mins else f"ETA {secs}s")
-            on_progress(min(99.0, pct), " • ".join(parts) or "Downloading...")
+            on_progress(min(99.0, pct), " â€¢ ".join(parts) or "Downloading...")
         elif status == "finished":
             on_progress(99.0, "Merging video & audio...")
 
     base_opts: dict[str, Any] = {
-        "format": "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
+        "format": "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b",
         "merge_output_format": "mp4",
         "outtmpl": outtmpl,
         "noplaylist": True,
@@ -646,7 +646,7 @@ def _download_ytdlp(
         base_opts,
         {
             **base_opts,
-            "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
+            
             "concurrent_fragment_downloads": 1,
         },
     ]
@@ -671,7 +671,7 @@ def _download_ytdlp(
             last_exc = exc
             if idx == 0 and "403" in str(exc):
                 if on_progress:
-                    on_progress(1.0, "YouTube 403 — retrying with mobile client...")
+                    on_progress(1.0, "YouTube 403 â€” retrying with mobile client...")
                 continue
             raise
     else:
