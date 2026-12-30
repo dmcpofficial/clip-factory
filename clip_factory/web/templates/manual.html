@@ -1,274 +1,320 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="flex flex-wrap items-center justify-between gap-4 mb-6">
+<!-- Clean Header -->
+<div class="flex flex-wrap items-center justify-between gap-4 mb-5">
   <div>
-    <div class="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full bg-indigo-950/80 border border-indigo-700/60 text-indigo-300 text-[11px] font-bold uppercase tracking-wider mb-1.5">
-      &#9889; No Campaign Rules &bull; Freestyle Mode
-    </div>
-    <h1 class="text-2xl font-bold text-white">Manual YouTube Clipper</h1>
-    <p class="text-sm text-slate-400">
-      Paste any YouTube link — Clip Factory automatically matches <strong class="text-emerald-300">background sound</strong> and applies <strong class="text-sky-300">smart retention cutting</strong> (dead-air jump-cuts, active-speaker tracking, zooms, SFX &amp; captions) tailored to the video.
+    <h1 class="text-xl font-bold text-[#FAFAFA] tracking-tight">Quick Clip</h1>
+    <p class="text-xs text-[#A1A1AA] mt-0.5">
+      Paste YouTube URLs or local video paths. Leave selectors on <strong class="text-[#FAFAFA]">Auto</strong> for Gemini AI analysis + <code class="text-[#E4E4E7]">h264_nvenc</code> GPU rendering.
     </p>
   </div>
   <div class="flex items-center gap-2">
-    <a href="/review" class="cf-btn cf-btn-secondary">Open Review Queue &rarr;</a>
-    <a href="/review?view=saved" class="cf-btn cf-btn-sky">Saved Videos</a>
+    <span class="px-2.5 py-1 rounded-md text-[11px] font-medium border {{ 'bg-emerald-950/30 border-emerald-500/35 text-emerald-300' if pexels_configured else 'bg-[#111113] border-[#27272A] text-[#A1A1AA]' }}"
+          title="Optional: set PEXELS_API_KEY in .env for 2.5s moving vertical stock B-roll overlays in Viral mode">
+      B-Roll: {{ 'Pexels Video' if pexels_configured else 'Photo Fallback' }}
+    </span>
+    <a href="/review" class="cf-btn cf-btn-sm cf-btn-secondary">Review Queue &rarr;</a>
   </div>
 </div>
 
 {% if error %}
-<div class="mb-5 rounded-xl border border-rose-700/70 bg-rose-950/60 px-4 py-3 text-sm text-rose-200">
+<div class="mb-4 rounded-lg border border-rose-500/40 bg-rose-950/30 px-4 py-2.5 text-xs text-rose-200">
   <strong>Error:</strong> {{ error }}
 </div>
 {% endif %}
 
-{% if queued %}
-<div class="mb-5 rounded-xl border border-emerald-600/70 bg-emerald-950/60 px-4 py-3 text-sm text-emerald-200 flex items-center justify-between gap-3">
+{% if queued and queued > 0 %}
+<div class="mb-4 rounded-lg border border-emerald-500/40 bg-emerald-950/25 px-4 py-2.5 text-xs text-emerald-200 flex items-center justify-between gap-3">
   <div>
-    <strong class="text-emerald-300">&#10003; Queued!</strong>
-    Your YouTube video is now in the Manual Clipper pipeline. Watch live progress below or open <a href="/queue" class="underline font-semibold text-white">Workers &amp; Logs</a>.
+    <strong class="text-emerald-300">&#10003; Queued {{ queued }} video{{ '' if queued == 1 else 's' }}!</strong>
+    Watch live Auto-Analysis &amp; GPU progress below or in <a href="/queue" class="underline font-semibold text-[#FAFAFA]">Workers &amp; Logs</a>.
   </div>
-  <a href="/review" class="cf-btn cf-btn-sm cf-btn-success">Review Clips &rarr;</a>
+  <a href="/review" class="cf-btn cf-btn-xs cf-btn-success">Review Clips &rarr;</a>
 </div>
 {% endif %}
 
-<!-- HERO MANUAL CLIPPER FORM -->
-<div class="cf-card rounded-2xl p-6 mb-7 border border-indigo-500/30">
-  <form action="/api/manual/clip" method="post" class="space-y-5">
+<!-- Focused Hero Quick Clip Card -->
+<div class="cf-card rounded-xl p-5 mb-6">
+  <form action="/api/manual/clip" method="post" class="space-y-4">
+    <!-- 1. URL Box + Primary CTA -->
     <div>
-      <label class="block text-xs font-bold uppercase tracking-wider text-indigo-300 mb-2">
-        YouTube Video URL (or Direct Video / Drive / Dropbox Link)
+      <label class="block text-xs font-semibold text-[#FAFAFA] mb-1.5">
+        Video URL(s) or Local Path(s)
+        <span class="text-[#71717A] font-normal ml-1">(1 per line to batch queue)</span>
       </label>
-      <div class="flex flex-col sm:flex-row gap-3">
-        <input type="url" name="source_url" required autofocus
-               placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
-               class="cf-input !py-3 !px-4 !text-sm flex-1" />
-        <button type="submit" class="cf-btn cf-btn-lg cf-btn-primary sm:px-7">
-          &#9986; Clip Video Now
+      <div class="flex flex-col sm:flex-row gap-2.5 items-stretch">
+        <textarea name="source_urls" rows="2" required autofocus
+                  placeholder="https://www.youtube.com/watch?v=...&#10;https://youtu.be/... or C:\Videos\episode.mp4"
+                  class="cf-input !py-2.5 !px-3.5 !text-sm flex-1 font-mono leading-relaxed"></textarea>
+        <button type="submit" class="cf-btn cf-btn-lg cf-btn-primary sm:px-6 self-stretch">
+          &#9889; Quick Clip Now
         </button>
       </div>
     </div>
 
-    <!-- Essential Sound & Cutting Controls -->
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-      <div class="rounded-xl bg-slate-950/70 border border-emerald-800/50 p-3.5">
-        <label class="block text-[11px] font-bold uppercase tracking-wider text-emerald-300 mb-1.5">
-          &#9835; Background Sound (Essential)
-        </label>
-        <select name="music_mode" class="cf-input !text-xs">
-          <option value="auto" selected>Auto-Match Video Mood (Recommended)</option>
-          <option value="podcast_ambient">Podcast Ambient (Clean)</option>
-          <option value="emotional">Emotional / Felt Piano</option>
-          <option value="cinematic_story">Cinematic Documentary</option>
-          <option value="tension">Tension / Suspense</option>
-          <option value="hype">Hype / Motivation</option>
-          <option value="comedy_quirky">Comedy / Quirky</option>
-          <option value="none">No Background Music</option>
-        </select>
-        <p class="mt-1.5 text-[11px] text-slate-400">Auto-ducked under speech via sidechain compression.</p>
-      </div>
-
-      <div class="rounded-xl bg-slate-950/70 border border-sky-800/50 p-3.5">
-        <label class="block text-[11px] font-bold uppercase tracking-wider text-sky-300 mb-1.5">
-          &#9986; Smart Cutting (Essential)
-        </label>
-        <select name="cutting_intensity" class="cf-input !text-xs">
-          <option value="smart_auto" selected>Smart Auto-Cut (Match Video Energy)</option>
-          <option value="aggressive">Fast / Snappy Viral Jump-Cuts</option>
-          <option value="smooth">Smooth / Light Pause Trim</option>
-        </select>
-        <p class="mt-1.5 text-[11px] text-slate-400">Trims dead-air pauses, hooks in-medias-res &amp; tracks speakers.</p>
-      </div>
-
-      <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-3.5">
-        <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1.5">
-          Clips &amp; Length
-        </label>
-        <div class="grid grid-cols-2 gap-2">
-          <select name="max_clips" class="cf-input !text-xs">
-            {% for n in [1, 2, 3, 4, 5, 6, 8, 10, 12] %}
-            <option value="{{ n }}" {{ 'selected' if n == 5 else '' }}>{{ n }} clip{{ '' if n == 1 else 's' }}</option>
-            {% endfor %}
-          </select>
-          <select name="clip_length" class="cf-input !text-xs">
-            <option value="15-40">15–40s</option>
-            <option value="25-55" selected>25–55s</option>
-            <option value="35-58">35–58s</option>
-          </select>
+    <!-- 2. Three Independent Dropdowns (ALL Defaulting to Auto) -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <!-- Preset -->
+      <div class="rounded-lg bg-[#09090B] border border-[#27272A] p-3.5">
+        <div class="flex items-center justify-between mb-1.5">
+          <label for="cf-sel-preset" class="text-[11px] font-semibold uppercase tracking-wider text-[#A1A1AA]">
+            Preset
+          </label>
+          <span id="cf-preset-dot" class="w-2.5 h-2.5 rounded-full bg-[#6366F1]"></span>
         </div>
-        <p class="mt-1.5 text-[11px] text-slate-400">All clips strictly under 60s for Shorts &amp; TikTok.</p>
+        <select id="cf-sel-preset" name="preset" onchange="cfUpdateHints()" class="cf-input !bg-[#111113] !text-xs font-medium">
+          <option value="auto" selected>Auto — AI Analyzes Transcript</option>
+          {% for pr in preset_choices %}
+          <option value="{{ pr.key }}" data-color="{{ pr.accent_color }}" data-desc="{{ pr.description }}">
+            {{ pr.label }} ({{ pr.accent_color }})
+          </option>
+          {% endfor %}
+        </select>
+        <p id="cf-preset-hint" class="mt-1.5 text-[11px] text-[#71717A] leading-snug">
+          Auto-detects ideal content preset &amp; hook criteria from transcript.
+        </p>
       </div>
 
-      <div class="rounded-xl bg-slate-950/70 border border-slate-800 p-3.5">
-        <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1.5">
-          Captions &amp; Framing
+      <!-- Mood -->
+      <div class="rounded-lg bg-[#09090B] border border-[#27272A] p-3.5">
+        <label for="cf-sel-mood" class="block text-[11px] font-semibold uppercase tracking-wider text-[#A1A1AA] mb-1.5">
+          Mood
         </label>
-        <div class="grid grid-cols-2 gap-2">
-          <select name="caption_preset" class="cf-input !text-xs">
-            <option value="hormozi_pop" selected>Hormozi Pop</option>
-            <option value="submagic_pill">Submagic Pill</option>
-            <option value="clean_podcast">Clean Podcast</option>
-            <option value="editorial_minimal">Editorial</option>
-          </select>
-          <select name="framing_mode" class="cf-input !text-xs">
-            <option value="vertical_9_16" selected>Full 9:16</option>
-            <option value="square_black_bars">1:1 Black Bars</option>
-            <option value="widescreen_black_bars">16:9 Black Bars</option>
-          </select>
-        </div>
-        <p class="mt-1.5 text-[11px] text-slate-400">Safe-zone captions + active-speaker YuNet tracking.</p>
+        <select id="cf-sel-mood" name="mood" onchange="cfUpdateHints()" class="cf-input !bg-[#111113] !text-xs font-medium">
+          <option value="auto" selected>Auto — Per-Clip AI Mood</option>
+          {% for mo in mood_choices %}
+          <option value="{{ mo.key }}" data-desc="{{ mo.description }}">
+            {{ mo.label }}
+          </option>
+          {% endfor %}
+        </select>
+        <p id="cf-mood-hint" class="mt-1.5 text-[11px] text-[#71717A] leading-snug">
+          Picks color grade, ducked music bed &amp; SFX per clip.
+        </p>
+      </div>
+
+      <!-- Editing Mode -->
+      <div class="rounded-lg bg-[#09090B] border border-[#27272A] p-3.5">
+        <label for="cf-sel-mode" class="block text-[11px] font-semibold uppercase tracking-wider text-[#A1A1AA] mb-1.5">
+          Editing Mode
+        </label>
+        <select id="cf-sel-mode" name="mode" onchange="cfUpdateHints()" class="cf-input !bg-[#111113] !text-xs font-medium">
+          <option value="auto" selected>Auto — Per-Clip AI Mode</option>
+          {% for md in mode_choices %}
+          <option value="{{ md.key }}" data-desc="{{ md.description }}">
+            {{ md.label }}
+          </option>
+          {% endfor %}
+        </select>
+        <p id="cf-mode-hint" class="mt-1.5 text-[11px] text-[#71717A] leading-snug">
+          Balances jump-cuts, hook banner, zooms &amp; B-roll per clip.
+        </p>
       </div>
     </div>
 
-    <!-- Optional Focus Prompt & Optional Time Range -->
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-      <div class="lg:col-span-2">
-        <label class="block text-xs text-slate-400 mb-1">
-          Optional Focus / Topic Note <span class="text-slate-500">(leave blank for AI to pick the best viral moments)</span>
-        </label>
-        <input type="text" name="focus_prompt" maxlength="300"
-               placeholder="e.g. Focus on funny moments, money advice, emotional stories, or debate highlights..."
-               class="cf-input !text-xs" />
-      </div>
-      <div>
-        <label class="block text-xs text-slate-400 mb-1">
-          Optional Time Range <span class="text-slate-500">(mm:ss — blank = whole video)</span>
-        </label>
-        <div class="grid grid-cols-2 gap-2">
-          <input type="text" name="start_time" placeholder="Start (e.g. 04:20)" class="cf-input !text-xs font-mono" />
-          <input type="text" name="end_time" placeholder="End (e.g. 15:00)" class="cf-input !text-xs font-mono" />
+    <!-- 3. Collapsible Advanced Options (Collapsed by default) -->
+    <details class="rounded-lg border border-[#27272A] bg-[#09090B]/70 px-3.5 py-2.5 text-xs">
+      <summary class="cursor-pointer font-medium text-[#A1A1AA] hover:text-[#FAFAFA] select-none flex items-center justify-between gap-2">
+        <span>Advanced Options</span>
+        <span class="font-mono text-[10px] text-[#71717A]">5 clips &middot; 25–55s &middot; 9:16 + Split &middot; Jump-Cuts {{ 'ON' if default_jump_cuts else 'OFF' }}</span>
+      </summary>
+      <div class="mt-3 pt-3 border-t border-[#27272A] space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div>
+            <label class="block text-[11px] text-[#A1A1AA] mb-1">Clips to Generate</label>
+            <select name="max_clips" class="cf-input !bg-[#111113] !text-xs">
+              {% for n in [1, 2, 3, 4, 5, 6, 8, 10, 12] %}
+              <option value="{{ n }}" {{ 'selected' if n == 5 else '' }}>{{ n }} clip{{ '' if n == 1 else 's' }} (&ge;7/10)</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] text-[#A1A1AA] mb-1">Sweet Spot Length</label>
+            <select name="clip_length" class="cf-input !bg-[#111113] !text-xs">
+              <option value="15-40">15–40s (Fast)</option>
+              <option value="25-55" selected>25–55s (Sweet Spot)</option>
+              <option value="35-58">35–58s (Deep Story)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] text-[#A1A1AA] mb-1">Framing &amp; Speed</label>
+            <div class="grid grid-cols-2 gap-1.5">
+              <select name="framing_mode" class="cf-input !bg-[#111113] !text-xs !px-2">
+                <option value="vertical_9_16" selected>9:16 + Split</option>
+                <option value="square_black_bars">1:1 Black</option>
+                <option value="widescreen_black_bars">16:9 Black</option>
+              </select>
+              <select name="speed_factor" class="cf-input !bg-[#111113] !text-xs !px-2 font-mono">
+                <option value="1.0" selected>1.00x</option>
+                <option value="1.02">1.02x</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label class="block text-[11px] text-[#A1A1AA] mb-1">Time Window (mm:ss)</label>
+            <div class="grid grid-cols-2 gap-1.5">
+              <input type="text" name="start_time" placeholder="Start" class="cf-input !bg-[#111113] !text-xs font-mono !px-2" />
+              <input type="text" name="end_time" placeholder="End" class="cf-input !bg-[#111113] !text-xs font-mono !px-2" />
+            </div>
+          </div>
+          <div class="flex flex-col justify-end">
+            <label class="flex items-center gap-2 rounded-lg bg-[#111113] border border-[#27272A] px-3 py-2 text-xs text-[#E4E4E7] cursor-pointer">
+              <input type="checkbox" name="enable_jump_cuts" value="1" {{ 'checked' if default_jump_cuts else '' }}
+                     class="rounded border-[#3F3F46] bg-[#09090B] accent-[#6366F1]" />
+              <span>Allow Jump-Cuts</span>
+            </label>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-[11px] text-[#A1A1AA] mb-1">
+            Focus Note <span class="text-[#71717A]">(optional &mdash; blank = full Auto AI)</span>
+          </label>
+          <input type="text" name="focus_prompt" maxlength="300"
+                 placeholder="e.g. Focus on business frameworks, work ethic quotes, or skip the first 5 minutes..."
+                 class="cf-input !bg-[#111113] !text-xs" />
         </div>
       </div>
-    </div>
+    </details>
   </form>
 </div>
 
-<!-- LIVE MANUAL PIPELINE PROGRESS BANNER (auto-updated via /api/health) -->
-<div id="cf-manual-live-bar" class="hidden mb-6 rounded-xl border border-indigo-600/60 bg-indigo-950/50 p-4">
+<!-- Live Auto-Analyze & Render Progress Banner -->
+<div id="cf-manual-live-bar" class="hidden mb-5 rounded-xl border border-[#6366F1]/40 bg-[#111113] p-4">
   <div class="flex items-center justify-between gap-3 mb-2 text-xs">
-    <span id="cf-manual-live-label" class="font-bold text-indigo-200">Processing...</span>
-    <span id="cf-manual-live-pct" class="font-mono font-bold text-indigo-300">0%</span>
+    <span id="cf-manual-live-label" class="font-semibold text-[#FAFAFA]">Processing...</span>
+    <span id="cf-manual-live-pct" class="font-mono font-bold text-[#818CF8]">0%</span>
   </div>
-  <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
-    <div id="cf-manual-live-fill" class="h-full bg-gradient-to-r from-indigo-500 to-emerald-400 transition-all duration-500" style="width: 0%"></div>
+  <div class="w-full h-1.5 rounded-full bg-[#27272A] overflow-hidden">
+    <div id="cf-manual-live-fill" class="h-full bg-[#6366F1] transition-all duration-500" style="width: 0%"></div>
   </div>
-  <p id="cf-manual-live-detail" class="mt-1.5 text-[11px] text-slate-400"></p>
+  <p id="cf-manual-live-detail" class="mt-1.5 text-[11px] text-[#A1A1AA]"></p>
 </div>
 
-<!-- QUEUED / PROCESSED MANUAL YOUTUBE VIDEOS -->
-<div class="cf-card rounded-2xl p-5 mb-7">
-  <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-    <h2 class="text-base font-bold text-white">Manual Clipper Queue ({{ sources|length }})</h2>
-    <span class="text-xs text-slate-400">
-      Available BG tracks: {{ music_tracks|join(', ') if music_tracks else 'default' }}
+<!-- Quick Clip Queue -->
+<div class="cf-card rounded-xl p-5 mb-6">
+  <div class="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+    <h2 class="text-sm font-bold text-[#FAFAFA]">Queue ({{ sources|length }})</h2>
+    <span class="text-[11px] font-mono text-[#71717A]">
+      Safe-Zone Subtitles &middot; Loudnorm -14 LUFS
     </span>
   </div>
 
   {% if sources %}
-  <div class="space-y-3">
+  <div class="space-y-2.5">
     {% for sv in sources %}
     {% set o = sv.opts or {} %}
-    <div class="rounded-xl border border-slate-800 bg-slate-950/75 p-4 flex flex-col md:flex-row md:items-center justify-between gap-3"
+    {% set req_p = sv.requested_preset or o.get('requested_preset', 'auto') %}
+    {% set req_m = sv.requested_mood or o.get('requested_mood', 'auto') %}
+    {% set req_md = sv.requested_mode or o.get('requested_mode', 'auto') %}
+    {% set res_p = sv.resolved_preset or '' %}
+    {% set res_m = sv.resolved_mood or '' %}
+    {% set res_md = sv.resolved_mode or '' %}
+    {% set p_obj = preset_map.get(res_p) %}
+    <div class="rounded-lg border border-[#27272A] bg-[#09090B] hover:bg-[#18181B]/60 p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 transition"
          data-manual-source-id="{{ sv.id }}" data-source-status="{{ sv.status }}">
       <div class="min-w-0 flex-1 space-y-1">
         <div class="flex flex-wrap items-center gap-2">
-          <span class="font-mono text-xs text-slate-400">#{{ sv.id }}</span>
-          <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase
-            {{ 'bg-emerald-950 border border-emerald-700 text-emerald-300' if sv.status == 'planned'
-               else 'bg-rose-950 border border-rose-700 text-rose-300' if sv.status == 'failed'
-               else 'bg-amber-950 border border-amber-700 text-amber-300' }}">
+          <span class="font-mono text-[11px] text-[#71717A]">#{{ sv.id }}</span>
+          <span class="px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold uppercase border
+            {{ 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300' if sv.status in ('planned', 'cleaned')
+               else 'bg-rose-950/40 border-rose-500/40 text-rose-300' if sv.status == 'failed'
+               else 'bg-amber-950/40 border-amber-500/40 text-amber-300' }}">
             {{ sv.status }}
           </span>
-          <strong class="text-sm text-white truncate max-w-xl">{{ sv.title or sv.source_url }}</strong>
+          <strong class="text-sm text-[#FAFAFA] truncate max-w-xl">{{ sv.title or sv.source_url }}</strong>
           {% if sv.file_size_mb %}
-          <span class="px-1.5 py-0.5 rounded bg-slate-800 text-[11px] font-mono text-slate-300">{{ sv.file_size_mb }} MB</span>
+          <span class="font-mono text-[11px] text-[#71717A]">{{ sv.file_size_mb }} MB</span>
           {% endif %}
         </div>
-        <div class="text-xs text-slate-400 truncate">
-          <a href="{{ sv.source_url }}" target="_blank" class="hover:text-indigo-300 hover:underline">{{ sv.source_url }}</a>
-        </div>
-        <div class="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
-          <span class="px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-800/70 text-emerald-300">
-            &#9835; Music: {{ o.get('music_mode', 'auto') }}
-          </span>
-          <span class="px-2 py-0.5 rounded bg-sky-950/80 border border-sky-800/70 text-sky-300">
-            &#9986; Cut: {{ o.get('cutting_intensity', 'smart_auto') }}
-          </span>
-          <span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300">
-            Target: {{ o.get('max_clips', 5) }} clips ({{ o.get('min_clip_seconds', 25) }}–{{ o.get('max_clip_seconds', 55) }}s)
-          </span>
-          <span class="px-2 py-0.5 rounded bg-indigo-950/80 border border-indigo-800/70 text-indigo-300">
-            Rendered: {{ sv.rendered_clips }}/{{ sv.total_clips }}
-          </span>
-          {% if o.get('focus_prompt') %}
-          <span class="px-2 py-0.5 rounded bg-violet-950/80 border border-violet-700/70 text-violet-200">
-            Focus: {{ o.get('focus_prompt') }}
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#A1A1AA]">
+          <span class="font-mono text-[10px] text-[#71717A]">Req: {{ req_p }}/{{ req_m }}/{{ req_md }}</span>
+          {% if res_p or res_m or res_md %}
+          <span class="text-[#3F3F46]">&rarr;</span>
+          <span class="inline-flex items-center gap-1 font-medium text-[#FAFAFA]">
+            <span class="w-2 h-2 rounded-full" style="background: {{ p_obj.accent_color if p_obj else '#FFE600' }}"></span>
+            {{ res_p or 'auto' }} / {{ res_m or 'auto' }} / {{ res_md or 'auto' }}
           </span>
           {% endif %}
+          <span class="text-[#3F3F46]">&bull;</span>
+          <span class="font-mono text-[11px] text-[#A1A1AA]">Clips {{ sv.rendered_clips }}/{{ sv.total_clips }}</span>
         </div>
+        {% if sv.auto_analysis_reason %}
+        <p class="text-[11px] text-[#71717A] truncate">{{ sv.auto_analysis_reason }}</p>
+        {% endif %}
         {% if sv.error_message %}
-        <p class="text-xs text-rose-300 pt-1 break-words"><strong>Error:</strong> {{ sv.error_message }}</p>
+        <p class="text-xs text-rose-400 pt-0.5 break-words">{{ sv.error_message }}</p>
         {% endif %}
       </div>
 
-      <div class="flex items-center gap-2 shrink-0">
+      <div class="flex items-center gap-1.5 shrink-0">
         {% if sv.rendered_clips > 0 %}
-        <a href="/review" class="cf-btn cf-btn-sm cf-btn-success">Review Clips ({{ sv.rendered_clips }})</a>
+        <a href="/review" class="cf-btn cf-btn-xs cf-btn-success">Review ({{ sv.rendered_clips }})</a>
         {% endif %}
-        {% if sv.status in ('failed', 'planned') %}
+        {% if sv.status in ('failed', 'planned', 'cleaned') %}
         <form action="/api/manual/sources/{{ sv.id }}/retry" method="post">
-          <button type="submit" class="cf-btn cf-btn-sm cf-btn-indigo-soft">Re-Clip</button>
+          <button type="submit" class="cf-btn cf-btn-xs cf-btn-secondary">Re-Clip</button>
         </form>
         {% endif %}
         <form action="/api/manual/sources/{{ sv.id }}/delete" method="post"
-              data-confirm="Delete manual source #{{ sv.id }} and remove it from queue?"
+              data-confirm="Delete source #{{ sv.id }} and remove it from queue?"
               data-confirm-title="Delete Source #{{ sv.id }}?"
               data-confirm-btn="Delete">
-          <button type="submit" class="cf-btn cf-btn-sm cf-btn-danger">Delete</button>
+          <button type="submit" class="cf-btn cf-btn-xs cf-btn-ghost hover:!text-rose-400">Delete</button>
         </form>
       </div>
     </div>
     {% endfor %}
   </div>
   {% else %}
-  <div class="rounded-xl border border-dashed border-slate-700 p-8 text-center text-sm text-slate-400">
-    No manual YouTube videos queued yet. Paste any YouTube link above to start clipping with automatic mood-matched BG sound and tight retention cuts!
+  <div class="rounded-lg border border-dashed border-[#27272A] p-8 text-center text-xs text-[#71717A]">
+    No videos queued yet. Paste a YouTube URL or local file path above to start clipping.
   </div>
   {% endif %}
 </div>
 
-<!-- RECENT RENDERED MANUAL CLIPS -->
+<!-- Recent Rendered Quick Clips -->
 {% if recent_clips %}
 <div>
   <div class="flex items-center justify-between mb-3">
-    <h2 class="text-base font-bold text-white">Recent Manual Clips ({{ recent_clips|length }})</h2>
-    <a href="/review" class="text-xs font-semibold text-indigo-400 hover:underline">Manage &amp; Upload in Review Queue &rarr;</a>
+    <h2 class="text-sm font-bold text-[#FAFAFA]">Recent Clips ({{ recent_clips|length }})</h2>
+    <a href="/review" class="text-xs font-medium text-[#6366F1] hover:underline">Open Review Queue &rarr;</a>
   </div>
   <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
     {% for cl in recent_clips %}
     {% set pl = cl.plan or {} %}
-    <div class="cf-card rounded-2xl overflow-hidden flex flex-col">
-      <div class="bg-black flex items-center justify-center h-64">
+    {% set rp = cl.resolved_preset or pl.get('resolved_preset') or '' %}
+    {% set rm = cl.resolved_mood or pl.get('resolved_mood') or '' %}
+    {% set rmd = cl.resolved_mode or pl.get('resolved_mode') or '' %}
+    {% set rp_obj = preset_map.get(rp) %}
+    <div class="cf-card rounded-xl overflow-hidden flex flex-col">
+      <div class="bg-black flex items-center justify-center h-60 border-b border-[#27272A]">
         <video controls playsinline preload="none" {% if cl.has_cover %}poster="/media/clip/{{ cl.id }}/cover"{% endif %} class="w-full h-full object-contain">
           <source src="/media/clip/{{ cl.id }}" type="video/mp4" />
         </video>
       </div>
       <div class="p-3.5 space-y-2 flex-1 flex flex-col justify-between">
         <div>
-          <div class="flex items-center justify-between gap-2 text-[11px] text-slate-400 mb-1">
-            <span>Clip #{{ cl.id }} &bull; {{ '%.1f'|format(cl.duration_sec) }}s{% if cl.file_size_mb %} &bull; {{ cl.file_size_mb }} MB{% endif %}</span>
-            <span class="px-1.5 py-0.5 rounded bg-emerald-950 border border-emerald-700 text-emerald-300 font-bold">Score {{ '%.0f'|format(cl.viral_score) }}</span>
+          <div class="flex items-center justify-between gap-2 text-[11px] font-mono text-[#71717A] mb-1">
+            <span>#{{ cl.id }} &middot; {{ '%.1f'|format(cl.duration_sec) }}s{% if cl.file_size_mb %} &middot; {{ cl.file_size_mb }}MB{% endif %}</span>
+            <span class="text-emerald-400 font-bold">
+              {% if pl.get('viral_score_10') %}{{ '%.1f'|format(pl.get('viral_score_10')) }}/10{% else %}{{ '%.0f'|format(cl.viral_score) }}{% endif %}
+            </span>
           </div>
-          <h3 class="text-sm font-bold text-white line-clamp-2">{{ cl.title }}</h3>
-          <div class="flex flex-wrap gap-1 mt-2 text-[10px]">
-            <span class="px-1.5 py-0.5 rounded bg-emerald-950/80 text-emerald-300">&#9835; {{ pl.get('music_mood', 'auto') }}</span>
-            <span class="px-1.5 py-0.5 rounded bg-sky-950/80 text-sky-300">{{ pl.get('content_style', 'podcast') }}</span>
-            <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 uppercase">{{ cl.status }}</span>
+          <h3 class="text-xs font-semibold text-[#FAFAFA] line-clamp-2">{{ cl.title }}</h3>
+          <div class="flex flex-wrap items-center gap-1.5 mt-2 text-[10px] text-[#A1A1AA]">
+            {% if rp %}
+            <span class="inline-flex items-center gap-1 font-medium text-[#E4E4E7]">
+              <span class="w-1.5 h-1.5 rounded-full" style="background: {{ rp_obj.accent_color if rp_obj else '#FFE600' }}"></span>
+              {{ rp }}/{{ rm or 'auto' }}/{{ rmd or 'auto' }}
+            </span>
+            {% endif %}
+            <span class="ml-auto font-mono uppercase text-[#71717A]">{{ cl.status }}</span>
           </div>
         </div>
-        <div class="flex items-center gap-2 pt-2">
-          <a href="/review" class="cf-btn cf-btn-sm cf-btn-primary flex-1">Review / Upload</a>
-          <a href="/media/clip/{{ cl.id }}?download=1" class="cf-btn cf-btn-sm cf-btn-secondary">Download</a>
+        <div class="flex items-center gap-1.5 pt-1">
+          <a href="/review" class="cf-btn cf-btn-xs cf-btn-primary flex-1">Review</a>
+          <a href="/media/clip/{{ cl.id }}?download=1" class="cf-btn cf-btn-xs cf-btn-secondary">Download</a>
         </div>
       </div>
     </div>
@@ -278,6 +324,32 @@
 {% endif %}
 
 <script>
+  function cfUpdateHints() {
+    const pSel = document.getElementById('cf-sel-preset');
+    const mSel = document.getElementById('cf-sel-mood');
+    const mdSel = document.getElementById('cf-sel-mode');
+    const pHint = document.getElementById('cf-preset-hint');
+    const mHint = document.getElementById('cf-mood-hint');
+    const mdHint = document.getElementById('cf-mode-hint');
+    const pDot = document.getElementById('cf-preset-dot');
+
+    if (pSel && pHint) {
+      const opt = pSel.options[pSel.selectedIndex];
+      const d = opt?.dataset?.desc;
+      const col = opt?.dataset?.color;
+      pHint.textContent = d || 'Auto-detects ideal content preset & hook criteria from transcript.';
+      if (pDot) pDot.style.background = col || '#6366F1';
+    }
+    if (mSel && mHint) {
+      const opt = mSel.options[mSel.selectedIndex];
+      mHint.textContent = opt?.dataset?.desc || 'Picks color grade, ducked music bed & SFX per clip.';
+    }
+    if (mdSel && mdHint) {
+      const opt = mdSel.options[mdSel.selectedIndex];
+      mdHint.textContent = opt?.dataset?.desc || 'Balances jump-cuts, hook banner, zooms & B-roll per clip.';
+    }
+  }
+
   (function () {
     const manualIds = new Set(
       Array.from(document.querySelectorAll('[data-manual-source-id]')).map((el) => Number(el.getAttribute('data-manual-source-id')))
@@ -306,7 +378,6 @@
           if (fill) fill.style.width = `${Math.max(2, Math.min(100, pct))}%`;
           if (detail) detail.textContent = rw.progress_detail || '';
         } else if (wasActive) {
-          // Reload once the active manual job finishes so new clips appear immediately
           const anyPlaying = Array.from(document.querySelectorAll('video')).some((v) => !v.paused && !v.ended);
           if (!anyPlaying) window.location.reload();
         }

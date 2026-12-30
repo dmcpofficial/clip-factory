@@ -260,8 +260,14 @@ def extract_media_id(url: str) -> str | None:
 
 
 def find_cached_media(url: str) -> Path | None:
-    """Check if a completed video for this URL's media ID already exists in raw_videos/."""
-    media_id = extract_media_id(url)
+    """Check if `url` is a local video file path OR already exists in raw_videos/."""
+    raw = (url or "").strip().strip('"').strip("'")
+    if raw and not raw.lower().startswith(("http://", "https://")):
+        local_p = Path(raw)
+        if local_p.is_file() and local_p.suffix.lower() in VIDEO_EXTENSIONS and local_p.stat().st_size > 10_000:
+            return local_p
+
+    media_id = extract_media_id(raw)
     if not media_id or not settings.raw_videos_dir.exists():
         return None
 

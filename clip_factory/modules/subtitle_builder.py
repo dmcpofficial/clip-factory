@@ -124,17 +124,19 @@ CAPTION_EMOJI_MAP: dict[str, str] = {
 }
 
 
-def _remap_time(t: float, time_map: list[tuple[float, float, float]] | None) -> float | None:
-    """Map an original clip-relative timestamp through a dead-air-tightened segment map."""
+def _remap_time(t: float, time_map: list[tuple[Any, ...]] | None) -> float | None:
+    """Map an original clip-relative timestamp through a dead-air/multi-segment map."""
     if not time_map:
         return t
-    for orig_s, orig_e, new_s in time_map:
+    for entry in time_map:
+        orig_s, orig_e, new_s = float(entry[0]), float(entry[1]), float(entry[2])
         if orig_s - 0.05 <= t <= orig_e + 0.05:
             return new_s + max(0.0, min(orig_e - orig_s, t - orig_s))
     # Snap to nearest segment boundary if word touched a trimmed pause
     best_t = None
     best_d = 1e9
-    for orig_s, orig_e, new_s in time_map:
+    for entry in time_map:
+        orig_s, orig_e, new_s = float(entry[0]), float(entry[1]), float(entry[2])
         if t < orig_s and (orig_s - t) < best_d:
             best_d = orig_s - t
             best_t = new_s
@@ -142,6 +144,71 @@ def _remap_time(t: float, time_map: list[tuple[float, float, float]] | None) -> 
             best_d = t - orig_e
             best_t = new_s + (orig_e - orig_s)
     return best_t
+
+
+def format_words_for_editor(words: list[dict[str, Any]]) -> str:
+    """Format clip-relative word timestamps into clean editable chunk lines: `[0.00-1.45] Word one two`."""
+    chunks = _group_words_into_chunks(words, max_words=4, max_chars=28, max_pause_sec=0.45)
+    lines: list[str] = []
+    for ch in chunks:
+        s = float(ch[0]["start"])
+        e = float(ch[-1]["end"])
+        txt = " ".join(str(w.get("word") or "").strip() for w in ch if str(w.get("word") or "").strip())
+        if txt:
+            lines.append(f"[{s:.2f}-{e:.2f}] {txt}")
+    return "\n".join(lines)
+
+
+def parse_edited_subtitle_lines(
+    edited_text: str,
+    fallback_words: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Parse user-edited subtitle lines `[start-end] words...` back into word-level timestamps.
+    When a line preserves the original word count, original per-word timestamps are kept 1:1;
+    when words are added/removed, timestamps are evenly interpolated across `[start, end]`.
+    """
+    import re as _re
+
+    orig_words = list(fallback_words or [])
+    result: list[dict[str, Any]] = []
+    line_re = _re.compile(r"^\s*\[(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)\]\s*(.+?)\s*$")
+    for raw_line in (edited_text or "").splitlines():
+        ln = raw_line.strip()
+        if not ln:
+            continue
+        m = line_re.match(ln)
+        if not m:
+            continue
+        ls, le, body = float(m.group(1)), float(m.group(2)), m.group(3).strip()
+        if le <= ls:
+            le = ls + 0.30
+        tokens = [t for t in body.split() if t]
+        if not tokens:
+            continue
+        # Match existing words inside this time window to keep exact per-word timing when count matches
+        window_orig = [
+            w for w in orig_words
+            if float(w.get("start", 0.0)) >= (ls - 0.08) and float(w.get("end", 0.0)) <= (le + 0.08)
+        ]
+        if len(window_orig) == len(tokens):
+            for tok, ow in zip(tokens, window_orig):
+                result.append({
+                    "word": tok,
+                    "start": round(float(ow["start"]), 3),
+                    "end": round(float(ow["end"]), 3),
+                })
+        else:
+            step = max(0.06, (le - ls) / len(tokens))
+            for idx, tok in enumerate(tokens):
+                ws = ls + idx * step
+                we = min(le, ws + step)
+                result.append({
+                    "word": tok,
+                    "start": round(ws, 3),
+                    "end": round(max(ws + 0.05, we), 3),
+                })
+    return result
 
 
 def extract_caption_emoji_cues(
@@ -242,25 +309,38 @@ def build_animated_ass(
     clip_id: int,
     *,
     font_name: str = "Montserrat ExtraBold",
-    highlight_color_bgr: str = "&H0000F0FF&",  # Bright gold/yellow in ASS BBGGRR
+    highlight_color_bgr: str = "&H0000E6FF&",  # Bright yellow (#FFE600) in ASS BBGGRR
     base_color_bgr: str = "&H00FFFFFF&",
     sample_style: dict[str, Any] | None = None,
-    time_map: list[tuple[float, float, float]] | None = None,
+    time_map: list[tuple[Any, ...]] | None = None,
+    emphasis_words: list[str] | None = None,
+    accent_color_hex: str | None = None,
+    content_preset_key: str | None = None,
+    words_override: list[dict[str, Any]] | None = None,
+    words_are_relative: bool = False,
+    speed_factor: float = 1.0,
+    trim_start_offset: float = 0.0,
+    trim_max_dur: float | None = None,
+    out_rendered_words: list[dict[str, Any]] | None = None,
 ) -> Path:
     """
-    Generate a word-level animated .ass subtitle file with universal Shorts/TikTok safe zones
-    and 4 brief-matched presets: hormozi_pop | submagic_pill | clean_podcast | editorial_minimal.
+    Generate a word-level animated .ass subtitle file with strict YouTube Shorts & TikTok safe zones:
+      - 2-3 words max per chunk, positioned at ~70% height (MarginV=576 on 1920px -> 68-72% safe zone)
+      - Generous side margins (MarginL=100, MarginR=175) keeping clear of right-side Like/Comment column
+      - Active word pops in channel accent color; `emphasis_words` render larger & bolder (122% scale).
     """
     settings.ensure_directories()
 
-    # Universal Shorts + TikTok safe zone defaults (clears bottom UI & right-side engagement buttons!)
-    margin_v = 590
-    margin_l = 85
-    margin_r = 165
+    # Strict Shorts + TikTok safe zone defaults (~70% height = 576px from bottom; clears right action bar)
+    margin_v = 576
+    margin_l = 100
+    margin_r = 175
     speaker_credit = ""
     preset = "hormozi_pop"
+    if accent_color_hex:
+        highlight_color_bgr = _hex_to_ass_bgr(str(accent_color_hex), highlight_color_bgr)
     if sample_style:
-        if sample_style.get("caption_color_hex"):
+        if not accent_color_hex and sample_style.get("caption_color_hex"):
             highlight_color_bgr = _hex_to_ass_bgr(str(sample_style["caption_color_hex"]), highlight_color_bgr)
         pos = str(sample_style.get("caption_position") or "bottom").lower()
         if pos == "middle":
@@ -268,7 +348,7 @@ def build_animated_ass(
         elif pos == "upper_middle":
             margin_v = 1020
         else:
-            margin_v = 590
+            margin_v = 576
         speaker_credit = str(sample_style.get("speaker_credit_text") or "").strip()
         raw_preset = str(sample_style.get("caption_preset") or sample_style.get("caption_style") or "").lower()
         if "pill" in raw_preset or "boxed" in raw_preset or "submagic" in raw_preset:
@@ -277,6 +357,13 @@ def build_animated_ass(
             preset = "clean_podcast"
         elif "editorial" in raw_preset:
             preset = "editorial_minimal"
+
+    # Normalized emphasis word set from Gemini (`emphasis_words` pop larger & bolder!)
+    emphasis_set = {
+        str(w).strip(".,!?;:\"'()[] ").upper()
+        for w in (emphasis_words or [])
+        if str(w).strip()
+    }
 
     # Style tuning per preset
     use_uppercase = preset in ("hormozi_pop", "submagic_pill")
@@ -290,25 +377,67 @@ def build_animated_ass(
         back_color = "&H28101018&"
         outline_px = 14
 
-    data = json.loads(Path(transcript_path).read_text(encoding="utf-8"))
-    raw_words = data.get("words", [])
+    if words_override is not None:
+        raw_words = list(words_override)
+    else:
+        data = json.loads(Path(transcript_path).read_text(encoding="utf-8"))
+        raw_words = data.get("words", [])
 
-    # Slice and rebase word timestamps to clip start (and remap through silence-tightening map if active)
+    # Slice and rebase word timestamps to clip start (and remap through silence/stitch map if active)
     clip_words: list[dict[str, Any]] = []
+    eff_speed = max(1.0, float(speed_factor or 1.0))
     for w in raw_words:
         ws = float(w["start"])
         we = float(w["end"])
-        if we <= start_sec or ws >= end_sec:
-            continue
-        rel_start = max(0.0, ws - start_sec)
-        rel_end = max(rel_start + 0.05, min(end_sec - start_sec, we - start_sec))
-        if time_map:
-            ms = _remap_time(rel_start, time_map)
-            me = _remap_time(rel_end, time_map)
-            if ms is None or me is None:
+        if words_are_relative:
+            rel_start = ws - trim_start_offset
+            rel_end = we - trim_start_offset
+            if rel_end <= 0.02:
                 continue
-            rel_start, rel_end = ms, max(ms + 0.05, me)
+            if trim_max_dur is not None and rel_start >= trim_max_dur:
+                continue
+            rel_start = max(0.0, rel_start)
+            rel_end = max(rel_start + 0.05, min(trim_max_dur, rel_end) if trim_max_dur is not None else rel_end)
+        else:
+            if we <= start_sec or ws >= end_sec:
+                continue
+            rel_start = max(0.0, ws - start_sec)
+            rel_end = max(rel_start + 0.05, min(end_sec - start_sec, we - start_sec))
+            if time_map:
+                # Skip words that fell inside a cut-out tangent gap (> 0.6s away from any kept segment)
+                inside_any = any(
+                    (float(seg[0]) - 0.12) <= rel_start <= (float(seg[1]) + 0.12)
+                    for seg in time_map
+                )
+                if not inside_any:
+                    continue
+                ms = _remap_time(rel_start, time_map)
+                me = _remap_time(rel_end, time_map)
+                if ms is None or me is None:
+                    continue
+                rel_start, rel_end = ms, max(ms + 0.05, me)
+            rel_start = rel_start / eff_speed
+            rel_end = max(rel_start + 0.05, rel_end / eff_speed)
+            if trim_start_offset > 0.0:
+                rel_start -= trim_start_offset
+                rel_end -= trim_start_offset
+                if rel_end <= 0.02:
+                    continue
+                rel_start = max(0.0, rel_start)
+            if trim_max_dur is not None:
+                if rel_start >= trim_max_dur:
+                    continue
+                rel_end = max(rel_start + 0.05, min(trim_max_dur, rel_end))
+
         raw_tok = str(w["word"]).strip()
+        if not raw_tok:
+            continue
+        if out_rendered_words is not None:
+            out_rendered_words.append({
+                "word": raw_tok,
+                "start": round(rel_start, 3),
+                "end": round(rel_end, 3),
+            })
         clip_words.append(
             {
                 "word": raw_tok.upper() if use_uppercase else raw_tok,
@@ -317,10 +446,11 @@ def build_animated_ass(
             }
         )
 
+    # Strict 2-3 words max per chunk for fast mobile readability
     chunks = _group_words_into_chunks(
         clip_words,
-        max_words=4 if preset == "clean_podcast" else 3,
-        max_chars=22 if preset == "clean_podcast" else 18,
+        max_words=3,
+        max_chars=18,
     )
 
     header = f"""[Script Info]
@@ -364,17 +494,41 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 anim_prefix = r"{\an2}"
 
             rendered_tokens: list[str] = []
+            cp_key = (content_preset_key or "").strip().lower()
             for idx, item in enumerate(chunk):
                 safe_word = _escape_ass_text(item["word"])
+                clean_tok = item["word"].strip(".,!?;:\"'()[] ").upper()
+                is_num_value = (cp_key == "value") and bool(
+                    "$" in clean_tok or "%" in clean_tok or any(ch.isdigit() for ch in clean_tok)
+                )
+                is_emphasis = bool(
+                    clean_tok
+                    and (
+                        is_num_value
+                        or clean_tok in emphasis_set
+                        or any(ew in clean_tok for ew in emphasis_set if len(ew) >= 4)
+                    )
+                )
                 if idx == active_idx:
-                    if preset == "clean_podcast":
-                        word_color, pop_scale = highlight_color_bgr, 104
+                    if is_emphasis:
+                        word_color = highlight_color_bgr
+                        pop_scale = 124 if cp_key == "hype" else 122
+                    elif accent_color_hex:
+                        word_color = highlight_color_bgr
+                        pop_scale = 114 if cp_key == "hype" else 112
+                    elif preset == "clean_podcast":
+                        word_color, pop_scale = highlight_color_bgr, 106
                     elif preset == "editorial_minimal":
-                        word_color, pop_scale = "&H00FFFFFF&", 103
+                        word_color, pop_scale = "&H00FFFFFF&", 104
                     else:
                         word_color, pop_scale = _classify_word_color(item["word"].upper(), highlight_color_bgr)
                     rendered_tokens.append(
-                        f"{{\\c{word_color}\\fscx{pop_scale}\\fscy{pop_scale}}}{safe_word}{{\\c{base_color_bgr}\\fscx100\\fscy100}}"
+                        f"{{\\c{word_color}\\b1\\fscx{pop_scale}\\fscy{pop_scale}}}{safe_word}{{\\c{base_color_bgr}\\fscx100\\fscy100}}"
+                    )
+                elif is_emphasis:
+                    em_idle = 110 if cp_key == "hype" else 108
+                    rendered_tokens.append(
+                        f"{{\\b1\\fscx{em_idle}\\fscy{em_idle}}}{safe_word}{{\\fscx100\\fscy100}}"
                     )
                 else:
                     rendered_tokens.append(safe_word)

@@ -6,251 +6,348 @@
 {% set tt_count = tt_channels|length %}
 {% set total_daily_cap = channels | selectattr('is_active') | map(attribute='daily_limit') | sum %}
 
-<div class="flex flex-wrap items-center justify-between gap-4 mb-6">
+<!-- Header Row -->
+<div class="flex flex-wrap items-center justify-between gap-4 mb-5">
   <div>
-    <h1 class="text-2xl font-bold text-white">Isolated Upload Channels (YouTube &amp; TikTok)</h1>
-    <p class="text-sm text-slate-400">
-      Every account runs in its own isolated Playwright browser profile with US timezone, locale, geolocation &amp; WebRTC protection.
+    <h1 class="text-xl font-bold text-[#FAFAFA] tracking-tight">Channels</h1>
+    <p class="text-xs text-[#A1A1AA] mt-0.5">
+      Isolated Playwright profiles with US timezone, locale, geolocation &amp; WebRTC leak protection.
     </p>
   </div>
-  <!-- Quick Summary Pills -->
-  <div class="flex flex-wrap items-center gap-2 text-xs font-semibold">
-    <span class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300">
-      Total: <strong class="text-white">{{ channels|length }}</strong>
-    </span>
-    <span class="px-3 py-1.5 rounded-lg bg-rose-950/60 border border-rose-700/70 text-rose-200">
-      YouTube: <strong class="text-white">{{ yt_count }}</strong>
-    </span>
-    <span class="px-3 py-1.5 rounded-lg bg-cyan-950/60 border border-cyan-600/70 text-cyan-200">
-      TikTok: <strong class="text-white">{{ tt_count }}</strong>
-    </span>
-    <span class="px-3 py-1.5 rounded-lg bg-emerald-950/60 border border-emerald-700/70 text-emerald-200">
-      Daily Cap: <strong class="text-white">{{ total_daily_cap }}</strong>/day
-    </span>
+  <div class="flex flex-wrap items-center gap-2">
+    <div class="hidden sm:flex items-center gap-2 text-[11px] font-mono text-[#A1A1AA] px-3 py-1.5 rounded-lg bg-[#111113] border border-[#27272A]">
+      <span>Total <strong class="text-[#FAFAFA]">{{ channels|length }}</strong></span>
+      <span class="text-[#3F3F46]">&middot;</span>
+      <span>YT <strong class="text-rose-400">{{ yt_count }}</strong></span>
+      <span class="text-[#3F3F46]">&middot;</span>
+      <span>TT <strong class="text-cyan-400">{{ tt_count }}</strong></span>
+      <span class="text-[#3F3F46]">&middot;</span>
+      <span>Cap <strong class="text-emerald-400">{{ total_daily_cap }}/d</strong></span>
+    </div>
+    <button type="button" id="cf-toggle-add-channel" onclick="cfToggleAddChannelForm()"
+            class="cf-btn cf-btn-primary">
+      + Add New Channel
+    </button>
   </div>
 </div>
 
-<!-- Add New Channel Card -->
-<form action="/api/channels/create" method="post" class="mb-6 rounded-2xl border border-indigo-800/60 bg-slate-900/90 p-5 shadow-lg">
-  <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-    <div>
-      <h2 class="text-sm font-bold text-white uppercase tracking-wider">+ Add New Channel / Account</h2>
-      <p class="text-xs text-slate-400 mt-0.5">Choose YouTube or TikTok, give it a name, and click <strong>Open Login Browser</strong> once created.</p>
+<!-- Collapsible "+ Add New Channel" Drawer (hidden by default) -->
+<div id="cf-add-channel-panel" class="hidden mb-6 rounded-xl border border-[#27272A] bg-[#111113] p-5">
+  <form action="/api/channels/create" method="post" class="space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-sm font-semibold text-[#FAFAFA]">Add New Channel / Account</h2>
+        <p class="text-xs text-[#71717A] mt-0.5">Select platform, name your account, then open its isolated login browser.</p>
+      </div>
+      <div class="inline-flex rounded-lg bg-[#09090B] border border-[#27272A] p-0.5 gap-0.5" id="cf-add-platform-toggle">
+        <input type="hidden" name="platform" id="cf-add-platform-input" value="youtube" />
+        <button type="button" data-plat="youtube" onclick="cfSelectAddPlatform('youtube')"
+                class="cf-plat-btn px-3 py-1.5 rounded-md text-xs font-semibold bg-rose-600 text-white transition">
+          YouTube
+        </button>
+        <button type="button" data-plat="tiktok" onclick="cfSelectAddPlatform('tiktok')"
+                class="cf-plat-btn px-3 py-1.5 rounded-md text-xs font-semibold text-[#A1A1AA] hover:text-white transition">
+          TikTok
+        </button>
+        <button type="button" data-plat="both" onclick="cfSelectAddPlatform('both')"
+                class="cf-plat-btn px-3 py-1.5 rounded-md text-xs font-semibold text-[#A1A1AA] hover:text-white transition">
+          Both (YT + TT)
+        </button>
+      </div>
     </div>
-    <!-- Visual Platform Switcher -->
-    <div class="inline-flex flex-wrap rounded-xl bg-slate-950 border border-slate-800 p-1 gap-1" id="cf-add-platform-toggle">
-      <input type="hidden" name="platform" id="cf-add-platform-input" value="youtube" />
-      <button type="button" data-plat="youtube" onclick="cfSelectAddPlatform('youtube')"
-              class="cf-plat-btn px-3.5 py-2 rounded-lg text-xs font-bold bg-rose-600 text-white shadow transition">
-        &#9654; YouTube
-      </button>
-      <button type="button" data-plat="tiktok" onclick="cfSelectAddPlatform('tiktok')"
-              class="cf-plat-btn px-3.5 py-2 rounded-lg text-xs font-bold text-slate-300 hover:bg-slate-800 transition">
-        &#9835; TikTok
-      </button>
-      <button type="button" data-plat="both" onclick="cfSelectAddPlatform('both')"
-              class="cf-plat-btn px-3.5 py-2 rounded-lg text-xs font-bold text-slate-300 hover:bg-slate-800 transition">
-        &#9889; Both (YT + TT)
-      </button>
-    </div>
-  </div>
 
-  <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-    <div class="md:col-span-3">
-      <label class="block text-xs text-slate-400 mb-1">Channel / Account Name *</label>
-      <input name="name" id="cf-add-name" required placeholder="e.g. Shorts Channel 06"
-             class="cf-input" />
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+      <div class="lg:col-span-3">
+        <label class="block text-[11px] font-medium text-[#A1A1AA] mb-1">Channel Name *</label>
+        <input name="name" id="cf-add-name" required placeholder="e.g. Shorts Channel 06" class="cf-input" />
+      </div>
+      <div class="lg:col-span-3">
+        <label class="block text-[11px] font-medium text-[#A1A1AA] mb-1">Niche</label>
+        <input name="niche" placeholder="e.g. Podcasts / Finance" class="cf-input" />
+      </div>
+      <div class="lg:col-span-3">
+        <label class="block text-[11px] font-medium text-[#A1A1AA] mb-1">US Proxy URL (optional)</label>
+        <input name="proxy_url" placeholder="http://user:pass@us-ip:port" class="cf-input font-mono" />
+      </div>
+      <div class="lg:col-span-1">
+        <label class="block text-[11px] font-medium text-[#A1A1AA] mb-1">Cap</label>
+        <input name="daily_limit" type="number" min="1" max="15" value="2" class="cf-input font-mono" />
+      </div>
+      <div class="lg:col-span-2 flex gap-2">
+        <button type="submit" id="cf-add-submit-btn" class="cf-btn cf-btn-primary flex-1">+ Add YouTube</button>
+      </div>
     </div>
-    <div class="md:col-span-3">
-      <label class="block text-xs text-slate-400 mb-1">Niche</label>
-      <input name="niche" placeholder="e.g. Business / Podcasts"
-             class="cf-input" />
-    </div>
-    <div class="md:col-span-3">
-      <label class="block text-xs text-slate-400 mb-1">US Proxy URL (optional)</label>
-      <input name="proxy_url" placeholder="http://user:pass@us-ip:port"
-             class="cf-input" />
-    </div>
-    <div class="md:col-span-1">
-      <label class="block text-xs text-slate-400 mb-1">Daily Cap</label>
-      <input name="daily_limit" type="number" min="1" max="15" value="2"
-             class="cf-input" />
-    </div>
-    <div class="md:col-span-2">
-      <button type="submit" id="cf-add-submit-btn"
-              class="cf-btn cf-btn-primary w-full">
-        + Add YouTube
-      </button>
-    </div>
-  </div>
-</form>
+  </form>
+</div>
 
-<!-- Filter Tabs -->
-<div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-  <div class="flex flex-wrap items-center gap-2">
+<!-- Filter Bar + Bulk IP Check -->
+<div class="flex flex-wrap items-center justify-between gap-2.5 mb-4">
+  <div class="inline-flex items-center p-1 rounded-lg bg-[#111113] border border-[#27272A] text-xs font-medium">
     <button type="button" onclick="cfFilterChannels('all')" data-ch-filter="all"
-            class="cf-ch-filter px-4 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white transition">
-      All Channels ({{ channels|length }})
+            class="cf-ch-filter px-3 py-1 rounded-md bg-[#18181B] text-[#FAFAFA] font-semibold border border-[#27272A] transition">
+      All ({{ channels|length }})
     </button>
     <button type="button" onclick="cfFilterChannels('youtube')" data-ch-filter="youtube"
-            class="cf-ch-filter px-4 py-1.5 rounded-lg text-xs font-bold bg-slate-900 border border-slate-800 text-rose-300 hover:bg-slate-800 transition">
-      &#9654; YouTube ({{ yt_count }})
+            class="cf-ch-filter px-3 py-1 rounded-md text-[#A1A1AA] hover:text-[#FAFAFA] transition">
+      YouTube ({{ yt_count }})
     </button>
     <button type="button" onclick="cfFilterChannels('tiktok')" data-ch-filter="tiktok"
-            class="cf-ch-filter px-4 py-1.5 rounded-lg text-xs font-bold bg-slate-900 border border-slate-800 text-cyan-300 hover:bg-slate-800 transition">
-      &#9835; TikTok ({{ tt_count }})
+            class="cf-ch-filter px-3 py-1 rounded-md text-[#A1A1AA] hover:text-[#FAFAFA] transition">
+      TikTok ({{ tt_count }})
     </button>
   </div>
-  <button type="button" onclick="cfCheckAllChannelIps()"
-          class="px-3.5 py-1.5 rounded-lg bg-sky-600/20 hover:bg-sky-600/40 border border-sky-500/50 text-xs font-bold text-sky-200 whitespace-nowrap transition">
-    &#127760; Check All US VPN / IPs
+  <button type="button" onclick="cfCheckAllChannelIps()" class="cf-btn cf-btn-sm cf-btn-secondary">
+    Check All US IPs
   </button>
 </div>
 
-<!-- Channels Grid -->
-<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+<!-- Clean Read-Only Channel Summary Cards -->
+<div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
   {% for ch in channels %}
   {% set plat = (ch.platform if ch.platform is defined and ch.platform else 'youtube')|lower %}
   {% set is_tt = (plat == 'tiktok') %}
   {% set is_both = (plat == 'both') %}
   {% set quota_pct = ((ch.uploads_today / (ch.daily_limit or 1)) * 100) | round(0) %}
-  <div class="cf-channel-card cf-card rounded-2xl border {{ 'border-violet-700/70 hover:border-violet-500/80' if is_both else 'border-cyan-800/60 hover:border-cyan-600/70' if is_tt else 'border-slate-800 hover:border-slate-700' }} bg-slate-900/85 p-5 shadow-md"
+  <div class="cf-channel-card cf-card rounded-xl p-4 flex flex-col justify-between gap-3.5"
        data-platform="{{ plat }}">
-    <div class="flex items-center justify-between gap-2 mb-2">
-      <div class="flex items-center flex-wrap gap-1.5 min-w-0">
-        {% if is_both %}
-        <span class="px-2 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-extrabold uppercase tracking-wide shrink-0">
-          &#9654; YT
-        </span>
-        <span class="px-2 py-0.5 rounded-md bg-gradient-to-r from-cyan-600 to-fuchsia-600 text-white text-[10px] font-extrabold uppercase tracking-wide shrink-0">
-          &#9835; TT
-        </span>
-        {% elif is_tt %}
-        <span class="px-2.5 py-0.5 rounded-md bg-gradient-to-r from-cyan-600 to-fuchsia-600 text-white text-[11px] font-extrabold uppercase tracking-wide shrink-0">
-          &#9835; TikTok
-        </span>
-        {% else %}
-        <span class="px-2.5 py-0.5 rounded-md bg-rose-600 text-white text-[11px] font-extrabold uppercase tracking-wide shrink-0">
-          &#9654; YouTube
-        </span>
-        {% endif %}
-        <span class="px-2 py-0.5 rounded-md bg-slate-950 border border-slate-700 text-indigo-300 text-xs font-mono font-bold shrink-0">
-          {{ ch.slot_code }}
-        </span>
-        <span class="inline-flex items-center gap-1.5 text-xs font-semibold {{ 'text-emerald-400' if ch.is_active else 'text-slate-500' }}">
-          <span class="w-1.5 h-1.5 rounded-full {{ 'bg-emerald-400' if ch.is_active else 'bg-slate-600' }}"></span>
-          {{ 'Active' if ch.is_active else 'Paused' }}
-        </span>
-        {% if is_tt or is_both %}
-          {% if ch.has_urban_vpn or ch.proxy_url %}
-          <span class="px-1.5 py-0.5 rounded bg-emerald-950/90 border border-emerald-700/70 text-[10px] font-bold text-emerald-300 shrink-0"
-                title="Urban VPN extension or US Proxy detected for TikTok">
-            &#10003; US VPN
-          </span>
-          {% else %}
-          <span class="px-1.5 py-0.5 rounded bg-rose-950/90 border border-rose-600 text-[10px] font-bold text-rose-200 shrink-0"
-                title="Urban VPN is NOT installed in this profile yet — click TT Login to install it before uploading to TikTok!">
-            &#9888; No Urban VPN
-          </span>
-          {% endif %}
-        {% endif %}
-      </div>
-      <span class="text-xs font-mono shrink-0 {{ 'text-amber-300' if ch.uploads_today >= ch.daily_limit else 'text-emerald-300' }}">
-        <strong>{{ ch.uploads_today }}/{{ ch.daily_limit }}</strong>
-      </span>
-    </div>
-    <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden mb-3.5">
-      <div class="h-full rounded-full {{ 'bg-amber-400' if ch.uploads_today >= ch.daily_limit else 'bg-violet-400' if is_both else 'bg-cyan-400' if is_tt else 'bg-emerald-400' }} transition-all"
-           style="width: {{ [quota_pct, 100]|min }}%"></div>
-    </div>
+    <!-- Top: Name, Slot Code, Platform Badges & Edit Trigger -->
+    <div class="space-y-2.5">
+      <div class="flex items-start justify-between gap-2">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h2 class="text-sm font-bold text-[#FAFAFA] truncate">{{ ch.name }}</h2>
+            <span class="w-2 h-2 rounded-full shrink-0 {{ 'bg-emerald-400' if ch.is_active else 'bg-[#52525B]' }}"
+                  title="{{ 'Active' if ch.is_active else 'Paused' }}"></span>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
+            <span class="px-1.5 py-0.5 rounded bg-[#09090B] border border-[#27272A] text-[#A1A1AA] font-mono text-[10px] font-semibold">
+              {{ ch.slot_code }}
+            </span>
+            {% if is_both or not is_tt %}
+            <span class="px-1.5 py-0.5 rounded bg-rose-950/50 border border-rose-500/35 text-rose-300 text-[10px] font-semibold">
+              YouTube
+            </span>
+            {% endif %}
+            {% if is_both or is_tt %}
+            <span class="px-1.5 py-0.5 rounded bg-cyan-950/50 border border-cyan-500/35 text-cyan-300 text-[10px] font-semibold">
+              TikTok
+            </span>
+            {% endif %}
+            {% if ch.niche %}
+            <span class="px-1.5 py-0.5 rounded bg-[#18181B] border border-[#27272A] text-[#A1A1AA] text-[10px] truncate max-w-[140px]">
+              {{ ch.niche }}
+            </span>
+            {% endif %}
+          </div>
+        </div>
 
-    <form action="/api/channels/{{ ch.id }}/update" method="post" class="space-y-3">
-      <div class="grid grid-cols-2 gap-2.5">
-        <div>
-          <label class="block text-xs text-slate-400 mb-1">Name</label>
-          <input name="name" value="{{ ch.name }}" required class="cf-input" />
-        </div>
-        <div>
-          <label class="block text-xs text-slate-400 mb-1">Platform</label>
-          <select name="platform" onchange="this.form.submit()" class="cf-input">
-            <option value="youtube" {{ 'selected' if plat == 'youtube' else '' }}>YouTube Shorts</option>
-            <option value="tiktok" {{ 'selected' if plat == 'tiktok' else '' }}>TikTok</option>
-            <option value="both" {{ 'selected' if plat == 'both' else '' }}>Both (YouTube + TikTok)</option>
-          </select>
-        </div>
-      </div>
-      <div class="grid grid-cols-3 gap-2.5 items-end">
-        <div class="col-span-2">
-          <label class="block text-xs text-slate-400 mb-1">Niche</label>
-          <input name="niche" value="{{ ch.niche }}" placeholder="e.g. Podcasts / Finance" class="cf-input" />
-        </div>
-        <div>
-          <label class="block text-xs text-slate-400 mb-1">Daily Cap</label>
-          <input name="daily_limit" type="number" min="1" max="15" value="{{ ch.daily_limit }}" class="cf-input" />
-        </div>
-      </div>
-      <div>
-        <label class="block text-xs text-slate-400 mb-1">US Proxy URL (optional)</label>
-        <input name="proxy_url" value="{{ ch.proxy_url }}" placeholder="Direct connection (no proxy)" class="cf-input" />
-      </div>
-      <div class="flex items-center justify-between pt-1">
-        <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-300 cursor-pointer select-none">
-          <input type="checkbox" name="is_active" value="1" {{ 'checked' if ch.is_active else '' }} class="h-4 w-4 rounded bg-slate-950 border-slate-700 accent-indigo-500" />
-          Channel Active
-        </label>
-        <button type="submit" class="cf-btn cf-btn-sm cf-btn-secondary">
-          Save Changes
+        <button type="button"
+                onclick="cfOpenEditChannel(this)"
+                data-ch-id="{{ ch.id }}"
+                data-ch-slot="{{ ch.slot_code }}"
+                data-ch-name="{{ ch.name|e }}"
+                data-ch-platform="{{ plat }}"
+                data-ch-niche="{{ (ch.niche or '')|e }}"
+                data-ch-proxy="{{ (ch.proxy_url or '')|e }}"
+                data-ch-limit="{{ ch.daily_limit }}"
+                data-ch-active="{{ 1 if ch.is_active else 0 }}"
+                class="cf-btn cf-btn-xs cf-btn-secondary shrink-0">
+          Edit
         </button>
       </div>
-    </form>
 
-    <div class="mt-3.5 pt-3.5 border-t border-slate-800/80 space-y-2.5">
-      <div class="flex items-center justify-between gap-2 text-[11px] bg-slate-950/60 border border-slate-800/80 rounded-lg px-2.5 py-1.5">
-        <span id="cf-ip-status-{{ ch.id }}" class="text-slate-400 truncate">
-          US Browser: <strong class="text-emerald-300">ET / en-US / NYC</strong>
-        </span>
+      <!-- Daily Cap Progress Bar -->
+      <div>
+        <div class="flex items-center justify-between text-[11px] mb-1">
+          <span class="text-[#71717A]">Daily Quota</span>
+          <span class="font-mono font-semibold {{ 'text-amber-400' if ch.uploads_today >= ch.daily_limit else 'text-[#E4E4E7]' }}">
+            {{ ch.uploads_today }} / {{ ch.daily_limit }} today
+          </span>
+        </div>
+        <div class="w-full h-1.5 rounded-full bg-[#18181B] overflow-hidden border border-[#27272A]/60">
+          <div class="h-full rounded-full {{ 'bg-amber-400' if ch.uploads_today >= ch.daily_limit else 'bg-[#6366F1]' }} transition-all"
+               style="width: {{ [quota_pct, 100]|min }}%"></div>
+        </div>
+      </div>
+
+      <!-- Connection / IP & VPN Status Pill -->
+      <div class="flex items-center justify-between gap-2 rounded-lg bg-[#09090B] border border-[#27272A] px-2.5 py-1.5 text-[11px]">
+        <div id="cf-ip-status-{{ ch.id }}" class="truncate text-[#A1A1AA]">
+          {% if ch.proxy_url %}
+            <span class="text-emerald-400 font-medium">US Proxy configured</span>
+          {% elif is_tt or is_both %}
+            {% if ch.has_urban_vpn %}
+              <span class="text-emerald-400 font-medium">&#10003; Urban VPN Ready</span>
+              <span class="text-[#71717A] ml-1">&middot; ET/NYC</span>
+            {% else %}
+              <span class="text-rose-400 font-medium">&#9888; Install Urban VPN</span>
+            {% endif %}
+          {% else %}
+            <span class="text-[#E4E4E7]">Direct</span>
+            <span class="text-[#71717A] ml-1">&middot; ET / en-US / NYC</span>
+          {% endif %}
+        </div>
         <button type="button" onclick="cfCheckChannelIp({{ ch.id }})"
-                class="cf-btn cf-btn-sm cf-btn-sky !min-h-[26px] !py-0.5 !px-2 !text-[11px]">
+                class="text-[11px] font-medium text-[#A1A1AA] hover:text-[#FAFAFA] shrink-0 transition">
           Check IP
         </button>
       </div>
-      <div class="flex items-center justify-between gap-2">
-        {% if is_both %}
-        <form action="/api/channels/{{ ch.id }}/open-browser" method="post" class="flex-1">
-          <input type="hidden" name="target" value="youtube" />
-          <button type="submit" class="cf-btn cf-btn-sm cf-btn-indigo-soft w-full">
-            &#9654; YT Login
-          </button>
-        </form>
-        <form action="/api/channels/{{ ch.id }}/open-browser" method="post" class="flex-1">
-          <input type="hidden" name="target" value="tiktok" />
-          <button type="submit" class="cf-btn cf-btn-sm cf-btn-cyan w-full">
-            &#9835; TT Login
-          </button>
-        </form>
-        {% else %}
-        <form action="/api/channels/{{ ch.id }}/open-browser" method="post" class="flex-1">
-          <input type="hidden" name="target" value="{{ 'tiktok' if is_tt else 'youtube' }}" />
-          <button type="submit" class="cf-btn cf-btn-sm {{ 'cf-btn-cyan' if is_tt else 'cf-btn-indigo-soft' }} w-full">
-            {{ '♫ Open TikTok Login' if is_tt else '▶ Open YouTube Login' }}
-          </button>
-        </form>
-        {% endif %}
-        <form action="/api/channels/{{ ch.id }}/delete" method="post"
-              data-confirm="Delete {{ 'YouTube + TikTok' if is_both else 'TikTok' if is_tt else 'YouTube' }} channel {{ ch.slot_code }} ({{ ch.name|e }})? Your rendered clips will NOT be deleted."
-              data-confirm-title="Delete Channel?"
-              data-confirm-btn="Delete Channel">
-          <button type="submit" class="cf-btn cf-btn-sm cf-btn-danger">
-            Delete
-          </button>
-        </form>
-      </div>
+    </div>
+
+    <!-- Quick Login Buttons Footer -->
+    <div class="flex items-center gap-2 pt-2 border-t border-[#27272A]/80">
+      {% if is_both %}
+      <form action="/api/channels/{{ ch.id }}/open-browser" method="post" class="flex-1">
+        <input type="hidden" name="target" value="youtube" />
+        <button type="submit" class="cf-btn cf-btn-sm cf-btn-secondary w-full">
+          &#9654; YT Login
+        </button>
+      </form>
+      <form action="/api/channels/{{ ch.id }}/open-browser" method="post" class="flex-1">
+        <input type="hidden" name="target" value="tiktok" />
+        <button type="submit" class="cf-btn cf-btn-sm cf-btn-cyan w-full">
+          &#9835; TT Login
+        </button>
+      </form>
+      {% else %}
+      <form action="/api/channels/{{ ch.id }}/open-browser" method="post" class="flex-1">
+        <input type="hidden" name="target" value="{{ 'tiktok' if is_tt else 'youtube' }}" />
+        <button type="submit" class="cf-btn cf-btn-sm {{ 'cf-btn-cyan' if is_tt else 'cf-btn-secondary' }} w-full">
+          {{ '♫ TT Login' if is_tt else '▶ YT Login' }}
+        </button>
+      </form>
+      {% endif %}
     </div>
   </div>
   {% endfor %}
 </div>
 
+<!-- Clean Edit Channel Modal -->
+<div id="cf-edit-channel-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+  <div class="w-full max-w-md rounded-xl border border-[#27272A] bg-[#111113] shadow-2xl overflow-hidden">
+    <div class="px-5 py-3.5 border-b border-[#27272A] flex items-center justify-between">
+      <div>
+        <h3 class="text-sm font-bold text-[#FAFAFA]">Edit Channel</h3>
+        <div id="cf-edit-slot-label" class="font-mono text-[11px] text-[#71717A]">ch_01</div>
+      </div>
+      <button type="button" onclick="cfCloseEditChannel()" class="text-[#A1A1AA] hover:text-white text-sm px-2 py-1">&#10005;</button>
+    </div>
+
+    <form id="cf-edit-channel-form" action="/api/channels/0/update" method="post" class="p-5 space-y-3.5">
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-[11px] font-medium text-[#A1A1AA] mb-1">Channel Name</label>
+          <input id="cf-edit-name" name="name" required class="cf-input" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-medium text-[#A1A1AA] mb-1">Platform</label>
+          <select id="cf-edit-platform" name="platform" class="cf-input">
+            <option value="youtube">YouTube Shorts</option>
+            <option value="tiktok">TikTok</option>
+            <option value="both">Both (YT + TT)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-3 gap-3">
+        <div class="col-span-2">
+          <label class="block text-[11px] font-medium text-[#A1A1AA] mb-1">Niche</label>
+          <input id="cf-edit-niche" name="niche" placeholder="e.g. Podcasts / Finance" class="cf-input" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-medium text-[#A1A1AA] mb-1">Daily Cap</label>
+          <input id="cf-edit-limit" name="daily_limit" type="number" min="1" max="15" class="cf-input font-mono" />
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-[11px] font-medium text-[#A1A1AA] mb-1">US Proxy URL (optional)</label>
+        <input id="cf-edit-proxy" name="proxy_url" placeholder="Direct connection (no proxy)" class="cf-input font-mono" />
+      </div>
+
+      <label class="inline-flex items-center gap-2 text-xs font-medium text-[#E4E4E7] cursor-pointer select-none pt-1">
+        <input id="cf-edit-active" type="checkbox" name="is_active" value="1" class="h-4 w-4 rounded bg-[#09090B] border-[#27272A] accent-[#6366F1]" />
+        Channel Active
+      </label>
+
+      <div class="pt-3 border-t border-[#27272A] flex items-center justify-between gap-2">
+        <button type="button" onclick="document.getElementById('cf-delete-channel-form')?.requestSubmit()" class="cf-btn cf-btn-sm cf-btn-danger">
+          Delete
+        </button>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="cfCloseEditChannel()" class="cf-btn cf-btn-sm cf-btn-secondary">Cancel</button>
+          <button type="submit" class="cf-btn cf-btn-sm cf-btn-primary">Save Changes</button>
+        </div>
+      </div>
+    </form>
+
+    <form id="cf-delete-channel-form" action="/api/channels/0/delete" method="post" class="hidden"
+          data-confirm="Delete this channel? Your rendered clips will NOT be deleted."
+          data-confirm-title="Delete Channel?"
+          data-confirm-btn="Delete Channel">
+    </form>
+  </div>
+</div>
+
 <script>
+  function cfToggleAddChannelForm() {
+    const panel = document.getElementById('cf-add-channel-panel');
+    const btn = document.getElementById('cf-toggle-add-channel');
+    if (!panel) return;
+    const opening = panel.classList.contains('hidden');
+    panel.classList.toggle('hidden', !opening);
+    if (btn) btn.textContent = opening ? 'Close Form' : '+ Add New Channel';
+    if (opening) document.getElementById('cf-add-name')?.focus();
+  }
+
+  function cfOpenEditChannel(btn) {
+    const id = btn.getAttribute('data-ch-id');
+    const slot = btn.getAttribute('data-ch-slot') || '';
+    const name = btn.getAttribute('data-ch-name') || '';
+    const plat = btn.getAttribute('data-ch-platform') || 'youtube';
+    const niche = btn.getAttribute('data-ch-niche') || '';
+    const proxy = btn.getAttribute('data-ch-proxy') || '';
+    const limit = btn.getAttribute('data-ch-limit') || '2';
+    const active = btn.getAttribute('data-ch-active') === '1';
+
+    const form = document.getElementById('cf-edit-channel-form');
+    const delForm = document.getElementById('cf-delete-channel-form');
+    if (form) form.action = `/api/channels/${id}/update`;
+    if (delForm) {
+      delForm.action = `/api/channels/${id}/delete`;
+      delForm.dataset.confirm = `Delete channel ${slot} (${name})? Your rendered clips will NOT be deleted.`;
+    }
+    const slotEl = document.getElementById('cf-edit-slot-label');
+    if (slotEl) slotEl.textContent = slot;
+    document.getElementById('cf-edit-name').value = name;
+    document.getElementById('cf-edit-platform').value = plat;
+    document.getElementById('cf-edit-niche').value = niche;
+    document.getElementById('cf-edit-proxy').value = proxy;
+    document.getElementById('cf-edit-limit').value = limit;
+    document.getElementById('cf-edit-active').checked = active;
+
+    const modal = document.getElementById('cf-edit-channel-modal');
+    if (modal) {
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+  }
+
+  function cfCloseEditChannel() {
+    const modal = document.getElementById('cf-edit-channel-modal');
+    if (modal) {
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+  }
+
+  document.getElementById('cf-edit-channel-modal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'cf-edit-channel-modal') cfCloseEditChannel();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') cfCloseEditChannel();
+  });
+
   function cfSelectAddPlatform(plat) {
     const inp = document.getElementById('cf-add-platform-input');
     const nameInp = document.getElementById('cf-add-name');
@@ -261,16 +358,16 @@
       const active = p === plat;
       if (p === 'youtube') {
         b.className = active
-          ? 'cf-plat-btn px-3.5 py-2 rounded-lg text-xs font-bold bg-rose-600 text-white shadow transition'
-          : 'cf-plat-btn px-3.5 py-2 rounded-lg text-xs font-bold text-slate-300 hover:bg-slate-800 transition';
+          ? 'cf-plat-btn px-3 py-1.5 rounded-md text-xs font-semibold bg-rose-600 text-white transition'
+          : 'cf-plat-btn px-3 py-1.5 rounded-md text-xs font-semibold text-[#A1A1AA] hover:text-white transition';
       } else if (p === 'tiktok') {
         b.className = active
-          ? 'cf-plat-btn px-3.5 py-2 rounded-lg text-xs font-bold bg-gradient-to-r from-cyan-600 to-fuchsia-600 text-white shadow transition'
-          : 'cf-plat-btn px-3.5 py-2 rounded-lg text-xs font-bold text-slate-300 hover:bg-slate-800 transition';
+          ? 'cf-plat-btn px-3 py-1.5 rounded-md text-xs font-semibold bg-cyan-600 text-white transition'
+          : 'cf-plat-btn px-3 py-1.5 rounded-md text-xs font-semibold text-[#A1A1AA] hover:text-white transition';
       } else {
         b.className = active
-          ? 'cf-plat-btn px-3.5 py-2 rounded-lg text-xs font-bold bg-gradient-to-r from-rose-600 via-violet-600 to-cyan-600 text-white shadow transition'
-          : 'cf-plat-btn px-3.5 py-2 rounded-lg text-xs font-bold text-slate-300 hover:bg-slate-800 transition';
+          ? 'cf-plat-btn px-3 py-1.5 rounded-md text-xs font-semibold bg-[#6366F1] text-white transition'
+          : 'cf-plat-btn px-3 py-1.5 rounded-md text-xs font-semibold text-[#A1A1AA] hover:text-white transition';
       }
     });
     if (nameInp) {
@@ -284,9 +381,9 @@
   function cfFilterChannels(mode) {
     document.querySelectorAll('.cf-ch-filter').forEach((b) => {
       const active = b.getAttribute('data-ch-filter') === mode;
-      b.classList.toggle('bg-indigo-600', active);
-      b.classList.toggle('text-white', active);
-      b.classList.toggle('bg-slate-900', !active);
+      b.className = active
+        ? 'cf-ch-filter px-3 py-1 rounded-md bg-[#18181B] text-[#FAFAFA] font-semibold border border-[#27272A] transition'
+        : 'cf-ch-filter px-3 py-1 rounded-md text-[#A1A1AA] hover:text-[#FAFAFA] transition';
     });
     document.querySelectorAll('.cf-channel-card').forEach((card) => {
       const p = card.getAttribute('data-platform') || 'youtube';
@@ -294,6 +391,7 @@
       card.classList.toggle('hidden', !show);
     });
   }
+
   function cfCheckAllChannelIps() {
     document.querySelectorAll('[id^="cf-ip-status-"]').forEach((el) => {
       const id = el.id.replace('cf-ip-status-', '');
@@ -304,20 +402,20 @@
   async function cfCheckChannelIp(chId) {
     const el = document.getElementById(`cf-ip-status-${chId}`);
     if (!el) return;
-    el.innerHTML = '<span class="text-sky-300">Checking outbound IP / VPN...</span>';
+    el.innerHTML = '<span class="text-sky-400">Checking outbound IP...</span>';
     try {
       const res = await fetch(`/api/channels/${chId}/check-ip`);
-      if (!res.ok) throw new Error('Restart server to enable backend IP check');
+      if (!res.ok) throw new Error('IP check failed');
       const d = await res.json();
       if (!d.ok) {
-        el.innerHTML = `<span class="text-rose-400">IP Check Failed: ${d.error || 'Proxy/VPN unreachable'}</span>`;
+        el.innerHTML = `<span class="text-rose-400">Failed: ${d.error || 'Unreachable'}</span>`;
         return;
       }
       const loc = [d.city, d.country_code].filter(Boolean).join(', ');
       if (d.is_us) {
-        el.innerHTML = `<span class="text-emerald-300 font-bold">&#10003; US IP Active (${loc} &bull; ${d.ip})</span>`;
+        el.innerHTML = `<span class="text-emerald-400 font-semibold font-mono">&#10003; US (${loc} &bull; ${d.ip})</span>`;
       } else {
-        el.innerHTML = `<span class="text-rose-300 font-bold">&#9888; Not US (${loc} &bull; ${d.ip}) — Turn on US VPN or add US Proxy</span>`;
+        el.innerHTML = `<span class="text-rose-400 font-semibold font-mono">&#9888; ${loc} (${d.ip}) — Not US</span>`;
       }
     } catch (err) {
       el.innerHTML = `<span class="text-amber-300">${err.message || 'Check failed'}</span>`;

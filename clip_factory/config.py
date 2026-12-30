@@ -36,9 +36,11 @@ class Settings(BaseSettings):
     output_width: int = 1080
     output_height: int = 1920
     output_fps: int = 30
+    enable_jump_cuts: bool = True  # Dead-air jump-cut tightening (>0.40s pauses trimmed to 0.08s buffer)
+    growth_speed_factor: float = 1.0  # Optional subtle speed boost (e.g. 1.02) in Channel Growth Mode
     music_duck_threshold_db: float = -22.0
-    music_volume_db: float = -18.0
-    sfx_volume_db: float = -6.0
+    music_volume_db: float = -24.0
+    sfx_volume_db: float = -15.5
 
     # Playwright & Content Rewards
     playwright_headless: bool = False
@@ -62,6 +64,10 @@ class Settings(BaseSettings):
     max_shorts_per_channel_per_day: int = 2
     cr_submit_deadline_minutes: int = 30
     auto_submit_to_cr: bool = False  # False = Manual submit assist (safer, avoids submitting wrong URLs)
+
+    # Automatic disk cleanup (keeps transcripts & rendered clips intact)
+    auto_clean_source_after_days: int = 3
+    auto_clean_source_when_rendered: bool = False
 
     # Paths
     @property

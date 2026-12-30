@@ -39,10 +39,44 @@ async def init_db() -> None:
         cl_cols = {row[1] for row in await cl_cursor.fetchall()}
         if "target_platform" not in cl_cols:
             await db.execute("ALTER TABLE clips ADD COLUMN target_platform TEXT NOT NULL DEFAULT ''")
+        for col_name in (
+            "requested_preset",
+            "requested_mood",
+            "requested_mode",
+            "resolved_preset",
+            "resolved_mood",
+            "resolved_mode",
+            "clean_path",
+        ):
+            if col_name not in cl_cols:
+                await db.execute(f"ALTER TABLE clips ADD COLUMN {col_name} TEXT NOT NULL DEFAULT ''")
+
         sv_cursor = await db.execute("PRAGMA table_info(source_videos)")
         sv_cols = {row[1] for row in await sv_cursor.fetchall()}
         if "manual_options_json" not in sv_cols:
             await db.execute("ALTER TABLE source_videos ADD COLUMN manual_options_json TEXT NOT NULL DEFAULT '{}'")
+        for col_name, default_val in (
+            ("requested_preset", "auto"),
+            ("requested_mood", "auto"),
+            ("requested_mode", "auto"),
+            ("resolved_preset", ""),
+            ("resolved_mood", ""),
+            ("resolved_mode", ""),
+            ("auto_analysis_reason", ""),
+            ("media_id", ""),
+        ):
+            if col_name not in sv_cols:
+                await db.execute(f"ALTER TABLE source_videos ADD COLUMN {col_name} TEXT NOT NULL DEFAULT '{default_val}'")
+        # Backfill canonical media_id (e.g. yt_<video_id>) on existing source_videos for cross-source duplicate guard
+        try:
+            from modules.downloader import extract_media_id
+            cur_mid = await db.execute("SELECT id, source_url FROM source_videos WHERE media_id = '' OR media_id IS NULL")
+            for row_id, row_url in await cur_mid.fetchall():
+                mid = extract_media_id(str(row_url or "")) or ""
+                if mid:
+                    await db.execute("UPDATE source_videos SET media_id = ? WHERE id = ?", (mid, row_id))
+        except Exception:
+            pass
         # Recover any in-flight jobs that were interrupted by an unexpected server restart
         await db.execute("UPDATE source_videos SET status = 'pending' WHERE status IN ('downloading', 'transcribing')")
         await db.execute("UPDATE clips SET status = 'planned' WHERE status = 'rendering'")

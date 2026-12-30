@@ -17,6 +17,7 @@ from db.database import (
     fetch_one_dict,
     get_channel_uploads_today,
     get_db,
+    get_sync_db,
     log_job,
     safe_json_loads,
 )
@@ -28,10 +29,25 @@ from modules.campaign_hunter import (
     scan_content_rewards,
     scrape_campaign_url,
 )
+from modules.channel_presets import get_channel_preset, list_channel_presets
+from modules.growth_presets import (
+    CONTENT_PRESETS,
+    MODE_PROFILES,
+    MOOD_PROFILES,
+    list_mode_choices,
+    list_mood_choices,
+    list_preset_choices,
+    resolve_mode_profile,
+    resolve_mood_profile,
+    resolve_preset_profile,
+)
 from modules.doc_parser import audit_campaign_with_gemini, compute_clip_compliance, parse_campaign_doc
-from modules.downloader import download_brand_assets, find_campaign_folder_assets
+from modules.downloader import download_brand_assets, extract_media_id, find_campaign_folder_assets
 from modules.sample_analyzer import analyze_sample_video
+from modules.storage_cleaner import clean_raw_downloads, get_storage_stats
+from modules.subtitle_builder import format_words_for_editor, parse_edited_subtitle_lines
 from modules.tiktok_uploader import _find_urban_vpn_popup_url, check_channel_ip_location, open_tiktok_login_browser
+from modules.video_renderer import fast_reburn_clip
 from modules.yt_uploader import open_channel_login_browser
 from workers.render_worker import render_worker
 from workers.upload_worker import upload_worker
@@ -46,6 +62,18 @@ router = APIRouter()
 PENDING_ANALYSES: dict[str, dict[str, Any]] = {}
 
 
+def _get_review_pending_count() -> int:
+    try:
+        conn = get_sync_db()
+        try:
+            row = conn.execute("SELECT COUNT(*) FROM clips WHERE status = 'ready_for_review'").fetchone()
+            return int(row[0]) if row else 0
+        finally:
+            conn.close()
+    except Exception:
+        return 0
+
+
 def _base_context(request: Request, active_tab: str) -> dict[str, Any]:
     return {
         "request": request,
@@ -53,6 +81,7 @@ def _base_context(request: Request, active_tab: str) -> dict[str, Any]:
         "render_status": render_worker.status_dict(),
         "upload_status": upload_worker.status_dict(),
         "gemini_configured": bool(settings.gemini_api_key),
+        "review_pending_count": _get_review_pending_count(),
     }
 
 
@@ -541,10 +570,11 @@ async def add_source_video(campaign_id: int, source_url: str = Form(...)):
     url = source_url.strip()
     if not url:
         raise HTTPException(status_code=400, detail="Source URL required")
+    mid = extract_media_id(url) or ""
     async with get_db() as db:
         await db.execute(
-            "INSERT INTO source_videos (campaign_id, source_url, status) VALUES (?, ?, 'pending')",
-            (campaign_id, url),
+            "INSERT INTO source_videos (campaign_id, source_url, media_id, status) VALUES (?, ?, ?, 'pending')",
+            (campaign_id, url, mid),
         )
         await db.commit()
     render_worker.wake()
@@ -707,8 +737,9 @@ async def manual_clipper_page(request: Request, queued: int = 0, error: str | No
         recent_clips = await fetch_all_dicts(
             db,
             """
-            SELECT cl.*
+            SELECT cl.*, ch.name AS channel_name, ch.slot_code AS channel_slot
             FROM clips cl
+            LEFT JOIN channels ch ON ch.id = cl.channel_id
             WHERE cl.campaign_id = ?
               AND cl.rendered_path != ''
               AND cl.status != 'rejected'
@@ -726,6 +757,8 @@ async def manual_clipper_page(request: Request, queued: int = 0, error: str | No
             except Exception:
                 cl["file_size_mb"] = None
 
+        channels = await fetch_all_dicts(db, "SELECT * FROM channels WHERE is_active = 1 ORDER BY id ASC")
+
     music_tracks = sorted(
         p.stem for p in settings.music_dir.iterdir()
         if p.is_file() and p.suffix.lower() in (".wav", ".mp3", ".m4a", ".ogg")
@@ -734,29 +767,50 @@ async def manual_clipper_page(request: Request, queued: int = 0, error: str | No
     ctx = _base_context(request, "manual")
     ctx["sources"] = sources
     ctx["recent_clips"] = recent_clips
+    ctx["channels"] = channels
+    ctx["preset_choices"] = list_preset_choices()
+    ctx["mood_choices"] = list_mood_choices()
+    ctx["mode_choices"] = list_mode_choices()
+    ctx["preset_map"] = CONTENT_PRESETS
+    ctx["mood_map"] = MOOD_PROFILES
+    ctx["mode_map"] = MODE_PROFILES
     ctx["music_tracks"] = music_tracks
-    ctx["queued"] = bool(queued)
+    ctx["pexels_configured"] = bool((settings.pexels_api_key or "").strip())
+    ctx["default_jump_cuts"] = bool(settings.enable_jump_cuts)
+    ctx["queued"] = int(queued)
     ctx["error"] = error
     return templates.TemplateResponse(request, "manual.html", ctx)
 
 
 @router.post("/api/manual/clip")
 async def create_manual_clip_job(
-    source_url: str = Form(...),
+    source_urls: str = Form(""),
+    source_url: str = Form(""),
+    preset: str = Form("auto"),
+    mood: str = Form("auto"),
+    mode: str = Form("auto"),
     max_clips: int = Form(5),
     clip_length: str = Form("25-55"),
-    music_mode: str = Form("auto"),
-    cutting_intensity: str = Form("smart_auto"),
-    caption_preset: str = Form("hormozi_pop"),
+    enable_jump_cuts: str = Form("1"),
+    speed_factor: str = Form("1.0"),
     framing_mode: str = Form("vertical_9_16"),
     focus_prompt: str = Form(""),
     start_time: str = Form(""),
     end_time: str = Form(""),
 ):
-    url = source_url.strip()
-    if not url.startswith(("http://", "https://")):
+    raw_lines = [ln.strip().strip('"').strip("'") for ln in (source_urls or source_url or "").splitlines() if ln.strip()]
+    valid_inputs: list[str] = []
+    for item in raw_lines:
+        if item.lower().startswith(("http://", "https://")):
+            valid_inputs.append(item)
+        else:
+            lp = Path(item)
+            if lp.is_file():
+                valid_inputs.append(str(lp.resolve()))
+    if not valid_inputs:
+        err_msg = "Paste at least one valid YouTube URL (https://...) or an existing local video file path (e.g. C:/Videos/ep1.mp4)."
         return RedirectResponse(
-            url=f"/manual?error={quote_plus('Please paste a valid YouTube (or video) URL starting with http:// or https://')}",
+            url=f"/manual?error={quote_plus(err_msg)}",
             status_code=303,
         )
 
@@ -765,7 +819,7 @@ async def create_manual_clip_job(
         "25-55": (25, 55),
         "35-58": (35, 58),
     }
-    min_sec, max_sec = len_map.get(clip_length, (22, 55))
+    min_sec, max_sec = len_map.get(clip_length, (25, 55))
     ms = _parse_mmss_optional(start_time)
     me = _parse_mmss_optional(end_time)
     if ms is not None and me is not None and me <= ms:
@@ -774,17 +828,27 @@ async def create_manual_clip_job(
             status_code=303,
         )
 
-    music_clean = music_mode.strip().lower() or "auto"
+    req_p = preset.strip().lower() if preset.strip().lower() in CONTENT_PRESETS else "auto"
+    req_m = mood.strip().lower() if mood.strip().lower() in MOOD_PROFILES else "auto"
+    req_md = mode.strip().lower() if mode.strip().lower() in MODE_PROFILES else "auto"
+    jump_cuts_on = enable_jump_cuts.strip().lower() in ("1", "true", "on", "yes")
+    try:
+        spd = max(1.0, min(1.05, float(speed_factor or "1.0")))
+    except ValueError:
+        spd = 1.0
+
     opts = {
         "is_manual_mode": True,
+        "requested_preset": req_p,
+        "requested_mood": req_m,
+        "requested_mode": req_md,
+        "min_viral_score_10": 7.0,
         "max_clips": max(1, min(12, int(max_clips))),
         "min_clip_seconds": min_sec,
         "max_clip_seconds": max_sec,
-        "music_mode": music_clean,
-        "require_bg_music": music_clean != "none",
-        "cutting_intensity": cutting_intensity.strip().lower() or "smart_auto",
-        "allow_silence_cuts": True,
-        "caption_preset": caption_preset.strip().lower() or "hormozi_pop",
+        "require_bg_music": req_m != "raw",
+        "allow_silence_cuts": jump_cuts_on,
+        "speed_factor": spd,
         "framing_mode": framing_mode.strip().lower() or "vertical_9_16",
         "focus_prompt": focus_prompt.strip()[:300],
         "manual_start_sec": ms,
@@ -793,24 +857,29 @@ async def create_manual_clip_job(
 
     async with get_db() as db:
         manual_camp_id = await _get_or_create_manual_campaign_id(db)
-        cur = await db.execute(
-            """
-            INSERT INTO source_videos (campaign_id, source_url, status, manual_options_json)
-            VALUES (?, ?, 'pending', ?)
-            """,
-            (manual_camp_id, url, json.dumps(opts)),
-        )
-        src_id = int(cur.lastrowid)
+        queued_ids: list[int] = []
+        for entry in valid_inputs[:15]:
+            mid = extract_media_id(entry) or ""
+            cur = await db.execute(
+                """
+                INSERT INTO source_videos (
+                    campaign_id, source_url, media_id, status, manual_options_json,
+                    requested_preset, requested_mood, requested_mode
+                ) VALUES (?, ?, ?, 'pending', ?, ?, ?, ?)
+                """,
+                (manual_camp_id, entry, mid, json.dumps(opts), req_p, req_m, req_md),
+            )
+            queued_ids.append(int(cur.lastrowid))
         await db.commit()
 
     render_worker.wake()
     await log_job(
         "web",
         "manual_clip_queued",
-        f"Manual Clipper queued #{src_id}: {url} (clips={opts['max_clips']}, music={music_clean}, cut={opts['cutting_intensity']})",
-        ref_id=src_id,
+        f"Quick Clip queued {len(queued_ids)} video(s) [Requested: Preset={req_p} | Mood={req_m} | Mode={req_md}]",
+        ref_id=queued_ids[0] if queued_ids else None,
     )
-    return RedirectResponse(url="/manual?queued=1", status_code=303)
+    return RedirectResponse(url=f"/manual?queued={len(queued_ids)}", status_code=303)
 
 
 @router.post("/api/manual/sources/{source_id}/retry")
@@ -888,6 +957,11 @@ async def _render_review_or_saved(
         logo_cache: dict[int, bool] = {}
         for cl in clips:
             cl["plan"] = safe_json_loads(cl.get("plan_json"), {})
+            cl["resolved_preset_eff"] = str(cl.get("resolved_preset") or cl["plan"].get("resolved_preset") or "").strip().lower()
+            cl["resolved_mood_eff"] = str(cl.get("resolved_mood") or cl["plan"].get("resolved_mood") or "").strip().lower()
+            cl["resolved_mode_eff"] = str(cl.get("resolved_mode") or cl["plan"].get("resolved_mode") or "").strip().lower()
+            p_info = resolve_preset_profile(cl["resolved_preset_eff"])
+            cl["preset_accent"] = p_info["accent_color"] if p_info else "#FFE600"
             cl["allowed_platforms"] = safe_json_loads(cl.get("campaign_platforms"), [])
             camp_rules = safe_json_loads(cl.get("campaign_rules_json"), {})
             cid = int(cl["campaign_id"])
@@ -901,6 +975,14 @@ async def _render_review_or_saved(
             )
             cover_file = settings.rendered_clips_dir / f"clip_{cl['id']}_cover.jpg"
             cl["has_cover"] = cover_file.exists()
+            clean_p_raw = str(cl.get("clean_path") or cl["plan"].get("clean_path") or "")
+            clean_cand = Path(clean_p_raw) if clean_p_raw else (settings.rendered_clips_dir / f"clip_{cl['id']}_clean.mp4")
+            cl["has_clean_cache"] = bool(clean_cand.exists() and clean_cand.stat().st_size > 10_000)
+            cl["hook_banner_eff"] = str(cl["plan"].get("hook_banner_text") or cl.get("hook_text") or "").strip()
+            r_words = cl["plan"].get("rendered_words") if isinstance(cl["plan"].get("rendered_words"), list) else []
+            cl["subtitle_editor_text"] = format_words_for_editor(r_words) if r_words else ""
+            cl["trim_start_offset"] = float(cl["plan"].get("trim_start_offset") or 0.0)
+            cl["trim_end_cut"] = float(cl["plan"].get("trim_end_cut") or 0.0)
             post_url = str(cl.get("youtube_url") or "")
             cl["is_real_post_url"] = bool(post_url) and ("tiktokstudio/content" not in post_url.lower())
             rp = cl.get("rendered_path") or ""
@@ -921,6 +1003,12 @@ async def _render_review_or_saved(
     ctx = _base_context(request, active_tab)
     ctx["clips"] = clips
     ctx["channels"] = channels
+    ctx["preset_choices"] = list_preset_choices()
+    ctx["mood_choices"] = list_mood_choices()
+    ctx["mode_choices"] = list_mode_choices()
+    ctx["preset_map"] = CONTENT_PRESETS
+    ctx["mood_map"] = MOOD_PROFILES
+    ctx["mode_map"] = MODE_PROFILES
     ctx["current_view"] = current_view
     ctx["approved_id"] = approved_id
     ctx["ready_count"] = int(ready_row["cnt"]) if ready_row else 0
@@ -951,6 +1039,225 @@ async def stream_clip_video(clip_id: int, download: int = 0):
         slug = _re.sub(r"[^a-zA-Z0-9_-]+", "_", str(clip.get("title") or f"clip_{clip_id}")).strip("_")[:50]
         return FileResponse(path, media_type="video/mp4", filename=f"clip_{clip_id}_{slug}.mp4")
     return FileResponse(path, media_type="video/mp4")
+
+
+@router.post("/api/clips/{clip_id}/rerender")
+async def rerender_clip_with_style(
+    clip_id: int,
+    preset: str = Form("podcast"),
+    mood: str = Form("dark"),
+    mode: str = Form("viral"),
+    return_view: str = Form("ready"),
+):
+    p_key = preset.strip().lower()
+    m_key = mood.strip().lower()
+    md_key = mode.strip().lower()
+    p_prof = resolve_preset_profile(p_key) or CONTENT_PRESETS["podcast"]
+    m_prof = resolve_mood_profile(m_key) or MOOD_PROFILES["dark"]
+    md_prof = resolve_mode_profile(md_key) or MODE_PROFILES["viral"]
+
+    async with get_db() as db:
+        clip = await fetch_one_dict(db, "SELECT * FROM clips WHERE id = ?", (clip_id,))
+        if not clip:
+            raise HTTPException(status_code=404, detail="Clip not found")
+        plan = safe_json_loads(clip.get("plan_json"), {})
+        plan["is_manual_mode"] = True
+        plan["requested_preset"] = p_prof["key"]
+        plan["requested_mood"] = m_prof["key"]
+        plan["requested_mode"] = md_prof["key"]
+        plan["resolved_preset"] = p_prof["key"]
+        plan["resolved_mood"] = m_prof["key"]
+        plan["resolved_mode"] = md_prof["key"]
+        plan["accent_color"] = p_prof["accent_color"]
+        plan["music_mood"] = m_prof["fallback_music_mood"] if m_prof["allow_music"] else "none"
+        plan["allow_silence_cuts"] = bool(md_prof["enable_jump_cuts"])
+        st = dict(plan.get("sample_style") or {})
+        st["caption_style"] = md_prof["caption_preset"]
+        st["caption_color_hex"] = p_prof["accent_color"]
+        plan["sample_style"] = st
+
+        await db.execute(
+            """
+            UPDATE clips
+            SET plan_json = ?,
+                requested_preset = ?, requested_mood = ?, requested_mode = ?,
+                resolved_preset = ?, resolved_mood = ?, resolved_mode = ?,
+                status = 'planned', error_message = '', updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            (
+                json.dumps(plan),
+                p_prof["key"],
+                m_prof["key"],
+                md_prof["key"],
+                p_prof["key"],
+                m_prof["key"],
+                md_prof["key"],
+                clip_id,
+            ),
+        )
+        await db.commit()
+
+    render_worker.wake()
+    await log_job(
+        "web",
+        "clip_rerender",
+        f"Queued Clip #{clip_id} re-render -> Preset: {p_prof['key']} | Mood: {m_prof['key']} | Mode: {md_prof['key']}",
+        ref_id=clip_id,
+    )
+    dest = f"/review?view={return_view}" if return_view in ("saved", "uploaded") else "/review"
+    return RedirectResponse(url=dest, status_code=303)
+
+
+@router.post("/api/clips/{clip_id}/fast-reburn")
+async def api_fast_reburn_clip(
+    clip_id: int,
+    hook_banner_text: str = Form(""),
+    subtitle_text: str = Form(""),
+    trim_start_delta: float = Form(0.0),
+    trim_end_delta: float = Form(0.0),
+):
+    """
+    Review Queue Power Control:
+      - Edit any caption word or `hook_banner_text` and re-burn `.ass` + banner onto cached
+        `clip_{id}_clean.mp4` in ~2s on GPU (no Whisper or face tracking).
+      - Apply `-0.5s / +0.5s` start/end trim nudges (instant on clean cache when trimming inward;
+        automatically queues a fast GPU render from source if expanding outward).
+    """
+    import time as _time
+
+    async with get_db() as db:
+        clip = await fetch_one_dict(
+            db,
+            """
+            SELECT cl.*, sv.local_path, sv.transcript_path
+            FROM clips cl
+            JOIN source_videos sv ON sv.id = cl.source_video_id
+            WHERE cl.id = ?
+            """,
+            (clip_id,),
+        )
+        if not clip:
+            raise HTTPException(status_code=404, detail="Clip not found")
+
+    plan = safe_json_loads(clip.get("plan_json"), {})
+    existing_words = list(plan.get("rendered_words") or [])
+    if not existing_words and clip.get("transcript_path") and Path(clip["transcript_path"]).exists():
+        try:
+            tr_w = safe_json_loads(Path(clip["transcript_path"]).read_text(encoding="utf-8"), {}).get("words") or []
+            s0, e0 = float(clip["start_sec"]), float(clip["end_sec"])
+            existing_words = [
+                {
+                    "word": str(w.get("word") or "").strip(),
+                    "start": round(max(0.0, float(w["start"]) - s0), 3),
+                    "end": round(max(0.05, float(w["end"]) - s0), 3),
+                }
+                for w in tr_w
+                if float(w.get("end", 0)) > s0 and float(w.get("start", 0)) < e0 and str(w.get("word") or "").strip()
+            ]
+        except Exception:
+            existing_words = []
+
+    if subtitle_text.strip():
+        parsed_words = parse_edited_subtitle_lines(subtitle_text, fallback_words=existing_words)
+        if parsed_words:
+            existing_words = parsed_words
+
+    cur_trim_s = float(plan.get("trim_start_offset") or 0.0)
+    cur_trim_e = float(plan.get("trim_end_cut") or 0.0)
+    # trim_start_delta > 0 trims start inward (+0.5s); < 0 expands start earlier (-0.5s)
+    # trim_end_delta < 0 trims end inward (-0.5s); > 0 expands end later (+0.5s)
+    new_trim_s = round(cur_trim_s + float(trim_start_delta), 2)
+    new_trim_e = round(cur_trim_e - float(trim_end_delta), 2)
+
+    clean_p_raw = str(clip.get("clean_path") or plan.get("clean_path") or "")
+    clean_path = Path(clean_p_raw) if clean_p_raw else (settings.rendered_clips_dir / f"clip_{clip_id}_clean.mp4")
+    can_instant = clean_path.exists() and clean_path.stat().st_size > 10_000 and new_trim_s >= 0.0 and new_trim_e >= 0.0
+
+    new_hook = hook_banner_text.strip()
+    plan["hook_banner_text"] = new_hook
+    plan["rendered_words"] = existing_words
+
+    if can_instant:
+        plan["trim_start_offset"] = new_trim_s
+        plan["trim_end_cut"] = new_trim_e
+        try:
+            out_path, ass_path, new_dur = await asyncio.to_thread(
+                fast_reburn_clip,
+                clip_id=clip_id,
+                clean_video_path=clean_path,
+                rendered_words=existing_words,
+                plan=plan,
+                hook_banner_text=new_hook,
+                trim_start_offset=new_trim_s,
+                trim_end_cut=new_trim_e,
+            )
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": str(exc)[:300]}, status_code=500)
+
+        new_size_mb = round(out_path.stat().st_size / 1048576.0, 1) if out_path.exists() else 0.0
+        new_start_abs = round(max(0.0, float(clip["start_sec"]) + float(trim_start_delta)), 2)
+        new_end_abs = round(max(new_start_abs + 3.0, float(clip["end_sec"]) + float(trim_end_delta)), 2)
+        async with get_db() as db:
+            await db.execute(
+                """
+                UPDATE clips
+                SET hook_text = ?, start_sec = ?, end_sec = ?, duration_sec = ?,
+                    subtitle_path = ?, rendered_path = ?, plan_json = ?, updated_at = datetime('now')
+                WHERE id = ?
+                """,
+                (new_hook, new_start_abs, new_end_abs, round(new_dur, 2), str(ass_path), str(out_path), json.dumps(plan), clip_id),
+            )
+            await db.commit()
+
+        await log_job("web", "fast_reburn", f"Fast re-burned Clip #{clip_id} in place ({new_dur:.1f}s, {new_size_mb:.1f} MB)", ref_id=clip_id)
+        return JSONResponse({
+            "ok": True,
+            "mode": "instant",
+            "duration_sec": round(new_dur, 2),
+            "start_sec": new_start_abs,
+            "end_sec": new_end_abs,
+            "file_size_mb": new_size_mb,
+            "video_url": f"/media/clip/{clip_id}?v={int(_time.time() * 1000)}",
+            "message": f"Re-burned in seconds ({new_dur:.1f}s, {new_size_mb:.1f} MB)",
+        })
+
+    # Fallback: outward trim expansion (or missing clean cache) -> adjust start/end and queue full GPU render
+    if not clip.get("local_path") or not Path(clip["local_path"]).exists():
+        return JSONResponse(
+            {
+                "ok": False,
+                "error": "Cannot expand trim outward because the raw source video was already cleaned from disk (inward trims & subtitle edits still work when clean cache exists).",
+            },
+            status_code=400,
+        )
+
+    new_start_abs = round(max(0.0, float(clip["start_sec"]) + float(trim_start_delta)), 2)
+    new_end_abs = round(max(new_start_abs + 5.0, float(clip["end_sec"]) + float(trim_end_delta)), 2)
+    new_dur_abs = round(new_end_abs - new_start_abs, 2)
+    plan["trim_start_offset"] = 0.0
+    plan["trim_end_cut"] = 0.0
+    async with get_db() as db:
+        await db.execute(
+            """
+            UPDATE clips
+            SET hook_text = ?, start_sec = ?, end_sec = ?, duration_sec = ?,
+                plan_json = ?, status = 'planned', error_message = '', updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            (new_hook, new_start_abs, new_end_abs, new_dur_abs, json.dumps(plan), clip_id),
+        )
+        await db.commit()
+    render_worker.wake()
+    await log_job("web", "trim_rerender", f"Queued Clip #{clip_id} GPU re-render with updated bounds ({new_start_abs:.1f}s–{new_end_abs:.1f}s)", ref_id=clip_id)
+    return JSONResponse({
+        "ok": True,
+        "mode": "queued_rerender",
+        "start_sec": new_start_abs,
+        "end_sec": new_end_abs,
+        "duration_sec": new_dur_abs,
+        "message": f"Queued full GPU re-render ({new_start_abs:.1f}s–{new_end_abs:.1f}s).",
+    })
 
 
 @router.post("/api/clips/{clip_id}/save")
@@ -1060,6 +1367,15 @@ async def approve_clip(
                 (title.strip(), description.strip(), ch_id, t_plat, clip_id),
             )
         await db.commit()
+        # Clean pre-burn cache once clip is approved (keeps final rendered MP4 untouched!)
+        try:
+            cp = settings.rendered_clips_dir / f"clip_{clip_id}_clean.mp4"
+            if cp.exists():
+                cp.unlink(missing_ok=True)
+            await db.execute("UPDATE clips SET clean_path = '' WHERE id = ?", (clip_id,))
+            await db.commit()
+        except Exception:
+            pass
     upload_worker.wake()
     await log_job(
         "web",
@@ -1348,7 +1664,11 @@ async def tiktok_vpn_handoff_page():
     return HTMLResponse(content=html)
 # ---------------------------------------------------------------------------
 @router.get("/queue", response_class=HTMLResponse)
-async def queue_page(request: Request):
+async def queue_page(
+    request: Request,
+    cleaned_mb: float | None = None,
+    cleaned_files: int | None = None,
+):
     async with get_db() as db:
         clips = await fetch_all_dicts(
             db,
@@ -1370,7 +1690,27 @@ async def queue_page(request: Request):
     ctx["logs"] = logs
     ctx["counts"] = counts
     ctx["encoder"] = detect_video_encoder()
+    ctx["storage_stats"] = await asyncio.to_thread(get_storage_stats)
+    ctx["cleaned_mb"] = cleaned_mb
+    ctx["cleaned_files"] = cleaned_files
     return templates.TemplateResponse(request, "queue.html", ctx)
+
+
+@router.post("/api/storage/clean-raw")
+async def api_clean_raw_downloads():
+    """Manually clean completed raw downloads & stale pre-burn caches (transcripts & final clips kept!)."""
+    res = await asyncio.to_thread(clean_raw_downloads, mode="manual")
+    total_removed = int(res.get("files_deleted", 0)) + int(res.get("clean_caches_deleted", 0))
+    mb_freed = float(res.get("mb_freed", 0.0))
+    await log_job(
+        "web",
+        "storage_cleanup",
+        f"Manual cleanup freed {mb_freed:.1f} MB ({res['files_deleted']} raw download(s), {res['clean_caches_deleted']} clean cache(s) removed; transcripts & clips kept).",
+    )
+    return RedirectResponse(
+        url=f"/queue?cleaned_mb={mb_freed:.1f}&cleaned_files={total_removed}",
+        status_code=303,
+    )
 
 
 @router.post("/api/workers/{worker_name}/{action}")
@@ -1397,6 +1737,7 @@ async def health_check():
         {
             "status": "ok",
             "encoder": detect_video_encoder(),
+            "review_pending_count": _get_review_pending_count(),
             "render_worker": render_worker.status_dict(),
             "upload_worker": upload_worker.status_dict(),
         }

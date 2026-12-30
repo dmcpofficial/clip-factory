@@ -2,19 +2,23 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from typing import Any
 
+from config import settings
 from db.database import fetch_one_dict, get_db, log_job, safe_json_loads
-from modules.ai_planner import plan_viral_clips
+from modules.ai_planner import analyze_source_for_auto_settings, plan_viral_clips
 from modules.downloader import (
     BrandAssetsOnlyError,
     DownloadPausedError,
     download_brand_assets,
     download_source_media,
+    extract_media_id,
     find_cached_media,
     find_campaign_folder_assets,
     probe_video_metadata,
 )
+from modules.storage_cleaner import clean_raw_downloads
 from modules.transcriber import TranscriptionAbortedError, transcribe_video
 from modules.video_renderer import RenderAbortedError, render_clip
 
@@ -28,8 +32,15 @@ class RenderWorker:
         self.progress_pct: float = 0.0
         self.progress_detail: str = ""
         self.progress_stage: str = "idle"
+        self.stage_pcts: dict[str, float] = {
+            "download": 0.0,
+            "transcribe": 0.0,
+            "face_track": 0.0,
+            "render": 0.0,
+        }
         self.active_source_id: int | None = None
         self.active_clip_id: int | None = None
+        self._last_auto_clean_ts: float = 0.0
         self._stop_event = asyncio.Event()
         self._wake_event = asyncio.Event()
         self._paused_campaigns: set[int] = set()
@@ -52,10 +63,28 @@ class RenderWorker:
         source_id: int | None = None,
         clip_id: int | None = None,
     ) -> None:
-        self.progress_pct = round(max(0.0, min(100.0, float(pct))), 1)
+        clamped = round(max(0.0, min(100.0, float(pct))), 1)
+        self.progress_pct = clamped
         self.progress_detail = detail
         if stage is not None:
             self.progress_stage = stage
+            if stage == "downloading":
+                self.stage_pcts["download"] = clamped
+            elif stage == "transcribing":
+                self.stage_pcts["download"] = 100.0
+                self.stage_pcts["transcribe"] = clamped
+            elif stage == "planning":
+                self.stage_pcts["download"] = 100.0
+                self.stage_pcts["transcribe"] = 100.0
+            elif stage == "face_track":
+                self.stage_pcts["download"] = 100.0
+                self.stage_pcts["transcribe"] = 100.0
+                self.stage_pcts["face_track"] = clamped
+            elif stage == "rendering" or stage == "render":
+                self.stage_pcts["download"] = 100.0
+                self.stage_pcts["transcribe"] = 100.0
+                self.stage_pcts["face_track"] = 100.0
+                self.stage_pcts["render"] = clamped
         if source_id is not None:
             self.active_source_id = source_id
         if clip_id is not None:
@@ -65,6 +94,7 @@ class RenderWorker:
         self.progress_pct = 0.0
         self.progress_detail = ""
         self.progress_stage = "idle"
+        self.stage_pcts = {"download": 0.0, "transcribe": 0.0, "face_track": 0.0, "render": 0.0}
         self.active_source_id = None
         self.active_clip_id = None
 
@@ -92,16 +122,45 @@ class RenderWorker:
         self._wake_event.set()
 
     def status_dict(self) -> dict[str, Any]:
+        stage_labels = {
+            "downloading": "Download",
+            "transcribing": "Transcribe",
+            "planning": "AI Plan",
+            "face_track": "Face Track",
+            "rendering": "Render",
+            "render": "Render",
+            "paused": "Paused",
+            "idle": "Idle",
+        }
+        cur_stage = "paused" if self.paused else self.progress_stage
         return {
             "name": "render_worker",
             "paused": self.paused,
             "current_task": "Paused" if self.paused else self.current_task,
             "progress_pct": 0.0 if self.paused else self.progress_pct,
             "progress_detail": "Paused" if self.paused else self.progress_detail,
-            "progress_stage": "paused" if self.paused else self.progress_stage,
+            "progress_stage": cur_stage,
+            "stage_label": stage_labels.get(cur_stage, "Working"),
+            "stages": {k: (0.0 if self.paused else v) for k, v in self.stage_pcts.items()},
             "active_source_id": None if self.paused else self.active_source_id,
             "active_clip_id": None if self.paused else self.active_clip_id,
         }
+
+    async def _maybe_run_auto_cleanup(self, force: bool = False) -> None:
+        now = time.time()
+        if not force and (now - self._last_auto_clean_ts) < 1800.0:
+            return
+        self._last_auto_clean_ts = now
+        try:
+            res = await asyncio.to_thread(clean_raw_downloads, mode="auto")
+            if res.get("bytes_freed", 0) > 0:
+                await log_job(
+                    "render_worker",
+                    "auto_cleanup",
+                    f"Auto-cleaned {res['files_deleted']} raw download(s) & {res['clean_caches_deleted']} pre-burn cache(s) ({res['mb_freed']} MB freed; transcripts & clips kept).",
+                )
+        except Exception:
+            pass
 
     async def run_forever(self) -> None:
         while not self._stop_event.is_set():
@@ -122,6 +181,7 @@ class RenderWorker:
             if not did_work:
                 self.current_task = "Idle"
                 self.clear_progress()
+                await self._maybe_run_auto_cleanup(force=False)
                 await self._wait_or_wake(6.0)
 
     async def _wait_or_wake(self, timeout_sec: float) -> None:
@@ -186,14 +246,15 @@ class RenderWorker:
             if self._is_aborted(campaign_id, src_id):
                 raise DownloadPausedError("Paused before transcription")
 
+            canonical_mid = str(src.get("media_id") or extract_media_id(src["source_url"]) or "")
             async with get_db() as db:
                 await db.execute(
                     """
                     UPDATE source_videos
-                    SET local_path = ?, title = ?, duration_sec = ?, status = 'transcribing'
+                    SET local_path = ?, title = ?, duration_sec = ?, media_id = ?, status = 'transcribing'
                     WHERE id = ?
                     """,
-                    (dl_info["local_path"], dl_info["title"], dl_info["duration_sec"], src_id),
+                    (dl_info["local_path"], dl_info["title"], dl_info["duration_sec"], canonical_mid, src_id),
                 )
                 await db.commit()
 
@@ -235,18 +296,82 @@ class RenderWorker:
                 await db.commit()
 
             self.current_task = f"AI planning clips for source #{src_id}"
-            self.set_progress(5.0, "Gemini selecting viral Shorts & SFX cues...", stage="planning", source_id=src_id, clip_id=None)
+            self.set_progress(5.0, "Analyzing video style & selecting viral Shorts...", stage="planning", source_id=src_id, clip_id=None)
             rules = safe_json_loads(src.get("rules_json"), {})
             manual_opts = safe_json_loads(src.get("manual_options_json"), {})
+            req_p = str(src.get("requested_preset") or manual_opts.get("requested_preset") or "auto").strip().lower()
+            req_m = str(src.get("requested_mood") or manual_opts.get("requested_mood") or "auto").strip().lower()
+            req_md = str(src.get("requested_mode") or manual_opts.get("requested_mode") or "auto").strip().lower()
+
             if manual_opts and manual_opts.get("is_manual_mode"):
+                # Auto-Analyze Engine: inspect video title + full transcript BEFORE cutting clips
+                self.set_progress(10.0, "Gemini Auto-Analyzing Preset / Mood / Mode...", stage="planning", source_id=src_id)
+                auto_res = await asyncio.to_thread(
+                    analyze_source_for_auto_settings,
+                    str(dl_info.get("title") or src.get("title") or ""),
+                    transcript_path,
+                    requested_preset=req_p,
+                    requested_mood=req_m,
+                    requested_mode=req_md,
+                )
+                res_p = auto_res["resolved_preset"]
+                res_m = auto_res["resolved_mood"]
+                res_md = auto_res["resolved_mode"]
+                reason = auto_res.get("reasoning", "")
+
+                async with get_db() as db:
+                    await db.execute(
+                        """
+                        UPDATE source_videos
+                        SET resolved_preset = ?, resolved_mood = ?, resolved_mode = ?, auto_analysis_reason = ?
+                        WHERE id = ?
+                        """,
+                        (res_p, res_m, res_md, reason, src_id),
+                    )
+                    await db.commit()
+
+                await log_job(
+                    "render_worker",
+                    "auto_analyze",
+                    f"Auto-analyzed source #{src_id} -> Preset: {res_p} | Mood: {res_m} | Mode: {res_md}"
+                    + (f" ({reason})" if reason else ""),
+                    ref_id=src_id,
+                )
+
                 rules = {
                     **rules,
                     **manual_opts,
                     "is_manual_mode": True,
+                    "requested_preset": req_p,
+                    "requested_mood": req_m,
+                    "requested_mode": req_md,
+                    "resolved_preset": res_p,
+                    "resolved_mood": res_m,
+                    "resolved_mode": res_md,
                 }
             camp_plats = safe_json_loads(src.get("campaign_platforms"), [])
             if camp_plats:
                 rules["allowed_platforms"] = camp_plats
+            # Cross-source Duplicate Guard: gather already-clipped timestamp ranges across ANY source sharing this YouTube/media ID!
+            async with get_db() as db:
+                if canonical_mid:
+                    dup_cur = await db.execute(
+                        """
+                        SELECT cl.start_sec, cl.end_sec
+                        FROM clips cl
+                        JOIN source_videos sv2 ON sv2.id = cl.source_video_id
+                        WHERE (cl.source_video_id = ? OR sv2.media_id = ?)
+                          AND cl.status != 'rejected'
+                        """,
+                        (src_id, canonical_mid),
+                    )
+                else:
+                    dup_cur = await db.execute(
+                        "SELECT start_sec, end_sec FROM clips WHERE source_video_id = ? AND status != 'rejected'",
+                        (src_id,),
+                    )
+                existing_ranges = [(float(r[0]), float(r[1])) for r in await dup_cur.fetchall()]
+
             max_clips_req = max(1, min(12, int(manual_opts.get("max_clips") or 6))) if manual_opts else 6
             planned_clips = await asyncio.to_thread(
                 plan_viral_clips,
@@ -254,43 +379,52 @@ class RenderWorker:
                 rules,
                 max_clips_req,
                 lambda pct, detail: self.set_progress(pct, detail, stage="planning", source_id=src_id),
+                str(dl_info.get("title") or src.get("title") or ""),
+                existing_ranges,
             )
             self.set_progress(100.0, f"Planned {len(planned_clips)} clips", stage="planning", source_id=src_id)
 
             async with get_db() as db:
-                # Anti-duplicate guard: skip any newly planned clip that heavily overlaps an existing clip on this source
-                existing_rows = await db.execute(
-                    "SELECT start_sec, end_sec FROM clips WHERE source_video_id = ? AND status != 'rejected'",
-                    (src_id,),
-                )
-                existing_ranges = [(float(r[0]), float(r[1])) for r in await existing_rows.fetchall()]
                 inserted_count = 0
+                skipped_dups = 0
+                preset_channel_id = manual_opts.get("target_channel_id") if isinstance(manual_opts, dict) else None
                 for clip in planned_clips:
                     cs, ce = float(clip["start_sec"]), float(clip["end_sec"])
                     cdur = max(0.1, ce - cs)
-                    is_dup = any((max(0.0, min(ce, ee) - max(cs, es)) / cdur) >= 0.45 for es, ee in existing_ranges)
+                    is_dup = any((max(0.0, min(ce, ee) - max(cs, es)) / cdur) >= 0.40 for es, ee in existing_ranges)
                     if is_dup:
+                        skipped_dups += 1
                         continue
                     existing_ranges.append((cs, ce))
                     await db.execute(
                         """
                         INSERT INTO clips (
-                            campaign_id, source_video_id, title, description, tags_json,
-                            hook_text, start_sec, end_sec, duration_sec, viral_score, plan_json, status
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned')
+                            campaign_id, source_video_id, channel_id, title, description, tags_json,
+                            hook_text, start_sec, end_sec, duration_sec, viral_score, plan_json,
+                            requested_preset, requested_mood, requested_mode,
+                            resolved_preset, resolved_mood, resolved_mode,
+                            status
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned')
                         """,
                         (
                             int(src["campaign_id"]),
                             src_id,
+                            int(preset_channel_id) if preset_channel_id else None,
                             clip["title"],
                             clip.get("description", ""),
                             json.dumps(clip.get("tags", [])),
-                            clip.get("hook_text", ""),
+                            clip.get("hook_banner_text") or clip.get("hook_text", ""),
                             cs,
                             ce,
                             float(clip["duration_sec"]),
                             float(clip.get("viral_score", 0.0)),
                             json.dumps(clip),
+                            str(clip.get("requested_preset") or ""),
+                            str(clip.get("requested_mood") or ""),
+                            str(clip.get("requested_mode") or ""),
+                            str(clip.get("resolved_preset") or ""),
+                            str(clip.get("resolved_mood") or ""),
+                            str(clip.get("resolved_mode") or ""),
                         ),
                     )
                     inserted_count += 1
@@ -298,10 +432,11 @@ class RenderWorker:
                 await db.commit()
 
             detected_style = (planned_clips[0].get("content_style") if planned_clips else "podcast")
+            dup_note = f" (skipped {skipped_dups} overlapping duplicate(s) for {canonical_mid})" if skipped_dups else ""
             await log_job(
                 "render_worker",
                 "plan",
-                f"Planned {len(planned_clips)} viral clips [style: {detected_style}] from source #{src_id}",
+                f"Planned {inserted_count} viral clips [style: {detected_style}] from source #{src_id}{dup_note}",
                 ref_id=src_id,
             )
             return True
@@ -371,7 +506,8 @@ class RenderWorker:
             clip_src_id = int(clip["source_video_id"])
             clip_camp_id = int(clip["campaign_id"])
             self.current_task = f"Rendering clip #{clip_id}: {clip['title'][:36]}"
-            self.set_progress(2.0, "Starting 9:16 render...", stage="rendering", source_id=clip_src_id, clip_id=clip_id)
+            self.stage_pcts = {"download": 100.0, "transcribe": 100.0, "face_track": 0.0, "render": 0.0}
+            self.set_progress(2.0, "Starting Face Track & 9:16 render...", stage="face_track", source_id=clip_src_id, clip_id=clip_id)
             await log_job("render_worker", "render", f"Rendering clip #{clip_id}", ref_id=clip_id)
             plan = safe_json_loads(clip.get("plan_json"), {})
             camp_rules = safe_json_loads(clip.get("rules_json"), {})
@@ -383,15 +519,19 @@ class RenderWorker:
             plan["min_clip_seconds"] = int(manual_opts.get("min_clip_seconds") or camp_rules.get("min_clip_seconds") or 15)
             if manual_opts.get("is_manual_mode"):
                 plan["is_manual_mode"] = True
-                plan["require_bg_music"] = bool(manual_opts.get("require_bg_music", True)) and str(manual_opts.get("music_mode") or "auto") != "none"
-                if manual_opts.get("cutting_intensity"):
-                    plan["cutting_intensity"] = str(manual_opts["cutting_intensity"])
-                if manual_opts.get("framing_mode"):
+                if manual_opts.get("speed_factor") and not plan.get("speed_factor"):
+                    plan["speed_factor"] = float(manual_opts["speed_factor"])
+                if manual_opts.get("framing_mode") and not plan.get("framing_mode"):
                     plan["framing_mode"] = str(manual_opts["framing_mode"])
-                if manual_opts.get("caption_preset"):
-                    st_m = dict(plan.get("sample_style") or {})
-                    st_m["caption_style"] = str(manual_opts["caption_preset"])
-                    plan["sample_style"] = st_m
+                if manual_opts.get("channel_preset") and not plan.get("resolved_preset"):
+                    plan["channel_preset"] = str(manual_opts["channel_preset"])
+            # Always prioritize the clip's own resolved Preset / Mood / Mode columns (supports per-clip Auto & Re-render!)
+            if clip.get("resolved_preset"):
+                plan["resolved_preset"] = str(clip["resolved_preset"])
+            if clip.get("resolved_mood"):
+                plan["resolved_mood"] = str(clip["resolved_mood"])
+            if clip.get("resolved_mode"):
+                plan["resolved_mode"] = str(clip["resolved_mode"])
             dvs = camp_rules.get("doc_visual_style") if isinstance(camp_rules.get("doc_visual_style"), dict) else {}
             if dvs.get("framing_mode"):
                 plan.setdefault("framing_mode", dvs["framing_mode"])
@@ -418,22 +558,38 @@ class RenderWorker:
                 start_sec=float(clip["start_sec"]),
                 end_sec=float(clip["end_sec"]),
                 plan=plan,
-                on_progress=lambda pct, detail: self.set_progress(pct, detail, stage="rendering", source_id=clip_src_id, clip_id=clip_id),
+                on_stage_progress=lambda stg, pct, detail: self.set_progress(
+                    pct, detail, stage=stg, source_id=clip_src_id, clip_id=clip_id
+                ),
                 should_abort=lambda: self._is_aborted(clip_camp_id, clip_src_id),
             )
 
+            clean_p_str = str(plan.get("clean_path") or "")
+            rendered_dur = float(plan.get("rendered_duration_sec") or clip["duration_sec"])
             async with get_db() as db:
                 await db.execute(
                     """
                     UPDATE clips
-                    SET rendered_path = ?, subtitle_path = ?, status = 'ready_for_review', updated_at = datetime('now')
+                    SET rendered_path = ?, subtitle_path = ?, clean_path = ?,
+                        plan_json = ?, duration_sec = ?, hook_text = ?,
+                        status = 'ready_for_review', updated_at = datetime('now')
                     WHERE id = ?
                     """,
-                    (str(rendered_path), str(subtitle_path), clip_id),
+                    (
+                        str(rendered_path),
+                        str(subtitle_path),
+                        clean_p_str,
+                        json.dumps(plan),
+                        rendered_dur,
+                        str(plan.get("hook_banner_text") or clip.get("hook_text") or ""),
+                        clip_id,
+                    ),
                 )
                 await db.commit()
 
             await log_job("render_worker", "render_done", f"Clip #{clip_id} ready for review", ref_id=clip_id)
+            if settings.auto_clean_source_when_rendered:
+                await self._maybe_run_auto_cleanup(force=True)
             return True
         except RenderAbortedError:
             was_deleted = (clip_src_id in self._deleted_sources) or (clip_camp_id in self._deleted_campaigns)

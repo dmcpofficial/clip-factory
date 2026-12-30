@@ -3,30 +3,71 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Clip Factory — Content Rewards Pipeline</title>
+  <title>Clip Factory — Studio</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+          colors: {
+            studio: {
+              bg: '#09090B',
+              card: '#111113',
+              elev: '#18181B',
+              border: '#27272A',
+              text: '#FAFAFA',
+              muted: '#A1A1AA',
+              accent: '#6366F1',
+            },
+          },
+        },
+      },
+    };
+  </script>
   <style>
-    /* Unified High-Craft Dark SaaS Design System (Lightweight, GPU-only) */
-    html { scroll-behavior: smooth; font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif; }
-    body { font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif; }
-    .tabular-nums, .font-mono { font-variant-numeric: tabular-nums; }
+    /* Neutral Dark Studio System (Linear / OpusClip inspired) */
+    :root {
+      --bg-page: #09090B;
+      --bg-card: #111113;
+      --bg-elev: #18181B;
+      --border-subtle: #27272A;
+      --text-primary: #FAFAFA;
+      --text-muted: #A1A1AA;
+      --accent: #6366F1;
+    }
 
-    /* Unified Button System */
+    html { scroll-behavior: smooth; font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif; }
+    body {
+      background-color: var(--bg-page);
+      color: var(--text-primary);
+      font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif;
+    }
+    code, pre, .font-mono, .tabular-nums {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Unified Neutral Studio Buttons */
     button, a[role="button"], .cf-btn {
       cursor: pointer;
-      transition: transform 0.12s ease, background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.18s ease, color 0.15s ease;
+      transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease, transform 0.1s ease;
     }
     .cf-btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 0.4rem;
-      min-height: 38px;
-      padding: 0.5rem 0.95rem;
-      border-radius: 0.65rem;
+      min-height: 36px;
+      padding: 0.45rem 0.85rem;
+      border-radius: 0.5rem;
       font-size: 0.8125rem;
       font-weight: 600;
       line-height: 1.2;
@@ -34,238 +75,370 @@
       user-select: none;
     }
     .cf-btn-sm {
-      min-height: 32px;
-      padding: 0.35rem 0.7rem;
-      border-radius: 0.55rem;
+      min-height: 30px;
+      padding: 0.3rem 0.65rem;
+      border-radius: 0.45rem;
       font-size: 0.75rem;
     }
+    .cf-btn-xs {
+      min-height: 26px;
+      padding: 0.2rem 0.5rem;
+      border-radius: 0.4rem;
+      font-size: 0.6875rem;
+    }
     .cf-btn-lg {
-      min-height: 42px;
-      padding: 0.625rem 1.25rem;
-      border-radius: 0.75rem;
+      min-height: 40px;
+      padding: 0.55rem 1.15rem;
+      border-radius: 0.55rem;
       font-size: 0.875rem;
-      font-weight: 700;
+      font-weight: 600;
     }
     .cf-btn-primary {
-      background: linear-gradient(180deg, #6366f1 0%, #4f46e5 100%);
-      color: #ffffff;
-      border: 1px solid rgba(129, 140, 248, 0.45);
-      box-shadow: 0 2px 10px -2px rgba(79, 70, 229, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+      background: #6366F1;
+      color: #FFFFFF;
+      border: 1px solid #818CF8;
     }
     .cf-btn-primary:hover:not(:disabled) {
-      background: linear-gradient(180deg, #818cf8 0%, #6366f1 100%);
-      box-shadow: 0 6px 18px -4px rgba(99, 102, 241, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+      background: #4F46E5;
+      border-color: #6366F1;
     }
     .cf-btn-success {
-      background: linear-gradient(180deg, #10b981 0%, #059669 100%);
-      color: #ffffff;
-      border: 1px solid rgba(52, 211, 153, 0.45);
-      box-shadow: 0 2px 10px -2px rgba(5, 150, 105, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+      background: #10B981;
+      color: #042F2E;
+      border: 1px solid #34D399;
+      font-weight: 700;
     }
     .cf-btn-success:hover:not(:disabled) {
-      background: linear-gradient(180deg, #34d399 0%, #10b981 100%);
-      box-shadow: 0 6px 18px -4px rgba(16, 185, 129, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+      background: #34D399;
+      color: #022C22;
     }
     .cf-btn-secondary {
-      background: rgba(30, 41, 59, 0.9);
-      color: #e2e8f0;
-      border: 1px solid rgba(148, 163, 184, 0.2);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+      background: #18181B;
+      color: #E4E4E7;
+      border: 1px solid #27272A;
     }
     .cf-btn-secondary:hover:not(:disabled) {
-      background: rgba(51, 65, 85, 0.95);
-      border-color: rgba(148, 163, 184, 0.35);
-      color: #ffffff;
+      background: #27272A;
+      border-color: #3F3F46;
+      color: #FAFAFA;
+    }
+    .cf-btn-ghost {
+      background: transparent;
+      color: #A1A1AA;
+      border: 1px solid transparent;
+    }
+    .cf-btn-ghost:hover:not(:disabled) {
+      background: #18181B;
+      color: #FAFAFA;
+      border-color: #27272A;
     }
     .cf-btn-sky {
-      background: rgba(14, 165, 233, 0.14);
-      color: #bae6fd;
-      border: 1px solid rgba(56, 189, 248, 0.35);
+      background: rgba(14, 165, 233, 0.12);
+      color: #7DD3FC;
+      border: 1px solid rgba(56, 189, 248, 0.28);
     }
     .cf-btn-sky:hover:not(:disabled) {
-      background: rgba(14, 165, 233, 0.26);
-      border-color: rgba(56, 189, 248, 0.6);
-      color: #ffffff;
+      background: rgba(14, 165, 233, 0.22);
+      border-color: rgba(56, 189, 248, 0.5);
+      color: #E0F2FE;
     }
     .cf-btn-cyan {
-      background: rgba(6, 182, 212, 0.15);
-      color: #a5f3fc;
-      border: 1px solid rgba(34, 211, 238, 0.38);
+      background: rgba(6, 182, 212, 0.12);
+      color: #67E8F9;
+      border: 1px solid rgba(34, 211, 238, 0.28);
     }
     .cf-btn-cyan:hover:not(:disabled) {
-      background: rgba(6, 182, 212, 0.28);
-      border-color: rgba(34, 211, 238, 0.65);
-      color: #ffffff;
+      background: rgba(6, 182, 212, 0.22);
+      border-color: rgba(34, 211, 238, 0.5);
+      color: #ECFEFF;
     }
     .cf-btn-indigo-soft {
-      background: rgba(99, 102, 241, 0.15);
-      color: #c7d2fe;
-      border: 1px solid rgba(129, 140, 248, 0.38);
+      background: rgba(99, 102, 241, 0.14);
+      color: #C7D2FE;
+      border: 1px solid rgba(99, 102, 241, 0.32);
     }
     .cf-btn-indigo-soft:hover:not(:disabled) {
-      background: rgba(99, 102, 241, 0.28);
-      border-color: rgba(129, 140, 248, 0.65);
-      color: #ffffff;
+      background: rgba(99, 102, 241, 0.24);
+      border-color: rgba(129, 140, 248, 0.55);
+      color: #FFFFFF;
     }
     .cf-btn-amber-soft {
-      background: rgba(245, 158, 11, 0.15);
-      color: #fde68a;
-      border: 1px solid rgba(251, 191, 36, 0.38);
+      background: rgba(245, 158, 11, 0.12);
+      color: #FDE68A;
+      border: 1px solid rgba(245, 158, 11, 0.3);
     }
     .cf-btn-amber-soft:hover:not(:disabled) {
-      background: rgba(245, 158, 11, 0.28);
-      border-color: rgba(251, 191, 36, 0.65);
-      color: #ffffff;
+      background: rgba(245, 158, 11, 0.22);
+      border-color: rgba(251, 191, 36, 0.5);
+      color: #FEF3C7;
     }
     .cf-btn-danger {
-      background: rgba(159, 18, 57, 0.22);
-      color: #fecdd3;
-      border: 1px solid rgba(244, 63, 94, 0.35);
+      background: rgba(244, 63, 94, 0.12);
+      color: #FDA4AF;
+      border: 1px solid rgba(244, 63, 94, 0.28);
     }
     .cf-btn-danger:hover:not(:disabled) {
-      background: rgba(225, 29, 72, 0.85);
-      border-color: rgba(251, 113, 133, 0.7);
-      color: #ffffff;
+      background: #E11D48;
+      border-color: #FB7185;
+      color: #FFFFFF;
     }
-    button:hover:not(:disabled), a.cf-btn:hover { transform: translateY(-1px); }
-    button:active:not(:disabled), a.cf-btn:active { transform: translateY(0) scale(0.975); }
-    button:disabled { opacity: 0.6; cursor: not-allowed; transform: none !important; }
+    button:active:not(:disabled), a.cf-btn:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; transform: none !important; }
 
     /* Unified Form Inputs */
     .cf-input {
       width: 100%;
-      background: #070c18;
-      border: 1px solid rgba(148, 163, 184, 0.2);
-      border-radius: 0.6rem;
-      padding: 0.5rem 0.75rem;
+      background: #09090B;
+      border: 1px solid #27272A;
+      border-radius: 0.5rem;
+      padding: 0.48rem 0.7rem;
       font-size: 0.8125rem;
-      color: #f1f5f9;
-      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+      color: #FAFAFA;
+      transition: border-color 0.14s ease, box-shadow 0.14s ease;
     }
-    .cf-input:hover { border-color: rgba(148, 163, 184, 0.38); }
+    .cf-input::placeholder { color: #71717A; }
+    .cf-input:hover { border-color: #3F3F46; }
     .cf-input:focus {
       outline: none;
-      border-color: #6366f1;
-      box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.2);
+      border-color: #6366F1;
+      box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.22);
     }
     button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
-      outline: 2px solid rgb(99 102 241 / 0.85);
+      outline: 2px solid rgba(99, 102, 241, 0.75);
       outline-offset: 1px;
     }
 
-    /* Unified Card Surfaces */
+    /* Unified Neutral Studio Card */
     .cf-card {
-      background: linear-gradient(180deg, rgba(15, 23, 42, 0.92) 0%, rgba(10, 15, 30, 0.96) 100%);
-      border: 1px solid rgba(148, 163, 184, 0.13);
-      box-shadow: 0 8px 28px -14px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.04);
-      transition: border-color 0.18s ease, box-shadow 0.2s ease;
+      background: #111113;
+      border: 1px solid #27272A;
+      transition: border-color 0.16s ease, background-color 0.16s ease;
     }
     .cf-card:hover {
-      border-color: rgba(99, 102, 241, 0.38);
-      box-shadow: 0 14px 34px -14px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(99, 102, 241, 0.12);
+      border-color: #3F3F46;
     }
 
-    /* Lightweight page entrance & dot pulse */
+    /* Sidebar Navigation */
+    .cf-nav-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.6rem;
+      padding: 0.5rem 0.7rem;
+      border-radius: 0.5rem;
+      font-size: 0.8125rem;
+      font-weight: 500;
+      color: #A1A1AA;
+      border: 1px solid transparent;
+      transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+    }
+    .cf-nav-link:hover {
+      background: #18181B;
+      color: #FAFAFA;
+    }
+    .cf-nav-link-active {
+      background: #18181B;
+      color: #FAFAFA;
+      font-weight: 600;
+      border-color: #27272A;
+    }
+
+    /* Subtle animations & scrollbar */
     @keyframes cf-enter {
-      from { opacity: 0; transform: translateY(4px); }
+      from { opacity: 0; transform: translateY(3px); }
       to { opacity: 1; transform: translateY(0); }
     }
-    .cf-main-enter { animation: cf-enter 0.16s ease-out both; }
+    .cf-main-enter { animation: cf-enter 0.14s ease-out both; }
     @keyframes cf-dot-pulse {
       0%, 100% { opacity: 1; transform: scale(1); }
-      50% { opacity: 0.45; transform: scale(0.85); }
+      50% { opacity: 0.4; transform: scale(0.85); }
     }
     .cf-dot-live { animation: cf-dot-pulse 1.6s ease-in-out infinite; }
-    ::-webkit-scrollbar { width: 8px; height: 8px; }
-    ::-webkit-scrollbar-track { background: #070c18; }
-    ::-webkit-scrollbar-thumb { background: #293548; border-radius: 9999px; }
-    ::-webkit-scrollbar-thumb:hover { background: #475569; }
     @keyframes cf-spin { to { transform: rotate(360deg); } }
     .cf-spinner {
-      display: inline-block; width: 13px; height: 13px;
-      border: 2px solid rgba(255,255,255,0.35); border-top-color: #fff;
+      display: inline-block; width: 12px; height: 12px;
+      border: 2px solid rgba(255,255,255,0.3); border-top-color: #fff;
       border-radius: 50%; animation: cf-spin 0.65s linear infinite;
-      vertical-align: -2px; margin-right: 6px;
+      vertical-align: -2px; margin-right: 5px;
     }
+    ::-webkit-scrollbar { width: 7px; height: 7px; }
+    ::-webkit-scrollbar-track { background: #09090B; }
+    ::-webkit-scrollbar-thumb { background: #27272A; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3F3F46; }
   </style>
 </head>
-<body class="bg-slate-950 bg-[radial-gradient(ellipse_at_top,_rgba(79,70,229,0.12),_transparent_55%)] text-slate-100 min-h-screen font-sans antialiased">
-  <header class="border-b border-slate-800/90 bg-slate-900/95 sticky top-0 z-30 shadow-lg shadow-black/25">
-    <div class="max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-      <div class="flex items-center gap-5 shrink-0">
-        <a href="/campaigns" class="flex items-center gap-2.5 font-bold text-lg tracking-tight text-white whitespace-nowrap shrink-0 group">
-          <span class="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-sm font-black shadow-lg shadow-indigo-600/30 group-hover:scale-105 transition">CF</span>
-          <span>Clip Factory <span class="text-xs font-semibold text-indigo-400">V1</span></span>
+<body class="bg-[#09090B] text-[#FAFAFA] min-h-screen antialiased overflow-x-hidden">
+  {% set eff_tab = 'review' if active_tab == 'saved' else active_tab %}
+  {% set page_titles = {
+    'manual': 'Quick Clip',
+    'campaigns': 'Campaigns',
+    'review': 'Review Queue',
+    'channels': 'Channels',
+    'queue': 'Workers & Logs'
+  } %}
+
+  <div class="flex min-h-screen w-full">
+    <!-- Mobile Sidebar Backdrop -->
+    <div id="cf-sidebar-backdrop" onclick="cfToggleSidebar(false)"
+         class="fixed inset-0 z-40 hidden bg-black/70 lg:hidden"></div>
+
+    <!-- Slim Left Studio Sidebar -->
+    <aside id="cf-sidebar"
+           class="fixed inset-y-0 left-0 z-50 w-56 shrink-0 bg-[#09090B] border-r border-[#27272A] flex flex-col transform -translate-x-full lg:translate-x-0 lg:sticky lg:top-0 lg:h-screen transition-transform duration-150">
+      <!-- Brand Header -->
+      <div class="h-13 px-4 py-3 border-b border-[#27272A] flex items-center justify-between">
+        <a href="/manual" class="flex items-center gap-2.5 group">
+          <span class="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-[#6366F1] text-white text-xs font-extrabold tracking-tight">CF</span>
+          <div class="leading-tight">
+            <div class="text-sm font-bold text-[#FAFAFA] tracking-tight">Clip Factory</div>
+            <div class="text-[10px] font-mono text-[#71717A] uppercase tracking-wider">Studio</div>
+          </div>
         </a>
-        <nav class="flex items-center gap-1 p-1 rounded-xl bg-slate-950/80 border border-slate-800/80 shrink-0">
-          {% set nav_items = [
-            ('campaigns', '/campaigns', 'Campaigns'),
-            ('manual', '/manual', 'Manual Clipper'),
-            ('review', '/review', 'Review Queue'),
-            ('saved', '/review?view=saved', 'Saved Videos'),
-            ('channels', '/channels', 'Channels'),
-            ('queue', '/queue', 'Workers & Logs')
-          ] %}
-          {% for key, href, label in nav_items %}
-            <a href="{{ href }}"
-               class="px-3.5 py-1.5 rounded-lg text-[13px] font-semibold whitespace-nowrap transition {{ 'bg-indigo-600 text-white shadow-sm shadow-indigo-950/60' if active_tab == key else 'text-slate-400 hover:bg-slate-800/80 hover:text-white' }}">
-              {{ label }}
-            </a>
-          {% endfor %}
-        </nav>
+        <button type="button" onclick="cfToggleSidebar(false)" class="lg:hidden p-1 rounded text-[#A1A1AA] hover:text-white">
+          &#10005;
+        </button>
       </div>
-      <div class="hidden lg:flex items-center gap-2.5 text-xs min-w-0">
-        <span class="px-3 py-1.5 rounded-full border whitespace-nowrap shrink-0 font-semibold {{ 'border-emerald-700 bg-emerald-950/60 text-emerald-300' if gemini_configured else 'border-amber-700 bg-amber-950/60 text-amber-300' }}">
-          Gemini: {{ 'Connected' if gemini_configured else 'Key Missing (.env)' }}
-        </span>
-        {% set nav_pct = render_status.progress_pct|default(0)|float %}
-        <a href="/queue" id="nav-render-pill" title="Click to view Render Worker queue & progress"
-           class="px-3.5 py-1.5 rounded-full border border-slate-700/80 bg-slate-800/90 hover:border-indigo-500/70 text-slate-200 flex items-center gap-2 min-w-0 max-w-[290px] transition">
-          <span id="nav-render-dot" class="w-2 h-2 rounded-full {{ 'bg-indigo-400 animate-pulse' if nav_pct > 0 else 'bg-slate-500' }} shrink-0"></span>
-          <span id="nav-render-text" class="truncate font-medium">Render: {{ render_status.current_task }}{% if nav_pct > 0 %} ({{ '%.0f'|format(nav_pct) }}%){% endif %}</span>
-          <span id="nav-render-bar-wrap" class="{{ 'inline-block' if nav_pct > 0 else 'hidden' }} w-14 h-2 rounded-full bg-slate-700 overflow-hidden shrink-0">
-            <span id="nav-render-bar" class="block h-full bg-indigo-400 transition-all duration-500" style="width: {{ nav_pct }}%"></span>
+
+      <!-- Primary Navigation -->
+      <nav class="flex-1 px-2.5 py-3 space-y-1 overflow-y-auto">
+        <a href="/manual" class="cf-nav-link {{ 'cf-nav-link-active' if eff_tab == 'manual' else '' }}">
+          <span class="flex items-center gap-2.5">
+            <svg class="w-4 h-4 {{ 'text-[#6366F1]' if eff_tab == 'manual' else 'text-[#71717A]' }}" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+            </svg>
+            <span>Quick Clip</span>
           </span>
         </a>
-        <a href="/queue" id="nav-upload-pill" title="Click to manage Upload Worker or skip cooldown"
-           class="px-3.5 py-1.5 rounded-full border border-slate-700/80 bg-slate-800/90 hover:border-indigo-500/70 text-slate-300 flex items-center gap-2 whitespace-nowrap shrink-0 shadow-sm transition">
-          <span id="nav-upload-dot" class="w-2 h-2 rounded-full bg-slate-400 shrink-0"></span>
-          <span id="nav-upload-text" class="font-medium">Upload: {{ upload_status.current_task }}</span>
-        </a>
-      </div>
-    </div>
-  </header>
 
-  <main class="cf-main-enter max-w-[1560px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
-    {% block content %}{% endblock %}
-  </main>
+        <a href="/campaigns" class="cf-nav-link {{ 'cf-nav-link-active' if eff_tab == 'campaigns' else '' }}">
+          <span class="flex items-center gap-2.5">
+            <svg class="w-4 h-4 {{ 'text-[#6366F1]' if eff_tab == 'campaigns' else 'text-[#71717A]' }}" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>
+            </svg>
+            <span>Campaigns</span>
+          </span>
+        </a>
+
+        <a href="/review" class="cf-nav-link {{ 'cf-nav-link-active' if eff_tab == 'review' else '' }}">
+          <span class="flex items-center gap-2.5">
+            <svg class="w-4 h-4 {{ 'text-[#6366F1]' if eff_tab == 'review' else 'text-[#71717A]' }}" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+            </svg>
+            <span>Review Queue</span>
+          </span>
+          {% set rev_cnt = review_pending_count|default(0)|int %}
+          <span id="nav-review-badge"
+                class="px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold {{ 'bg-[#6366F1] text-white' if rev_cnt > 0 else 'bg-[#18181B] text-[#71717A] border border-[#27272A]' }}">
+            {{ rev_cnt }}
+          </span>
+        </a>
+
+        <a href="/channels" class="cf-nav-link {{ 'cf-nav-link-active' if eff_tab == 'channels' else '' }}">
+          <span class="flex items-center gap-2.5">
+            <svg class="w-4 h-4 {{ 'text-[#6366F1]' if eff_tab == 'channels' else 'text-[#71717A]' }}" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
+            </svg>
+            <span>Channels</span>
+          </span>
+        </a>
+
+        <a href="/queue" class="cf-nav-link {{ 'cf-nav-link-active' if eff_tab == 'queue' else '' }}">
+          <span class="flex items-center gap-2.5">
+            <svg class="w-4 h-4 {{ 'text-[#6366F1]' if eff_tab == 'queue' else 'text-[#71717A]' }}" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+            </svg>
+            <span>Workers &amp; Logs</span>
+          </span>
+        </a>
+      </nav>
+
+      <!-- Subtle Sidebar Footer -->
+      <div class="px-3.5 py-3 border-t border-[#27272A] text-[11px] text-[#71717A] flex items-center justify-between">
+        <span class="font-mono">NVENC GPU</span>
+        <span class="inline-flex items-center gap-1.5 text-[#A1A1AA]">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          Local
+        </span>
+      </div>
+    </aside>
+
+    <!-- Main Workspace Column -->
+    <div class="flex-1 min-w-0 flex flex-col">
+      <!-- Clean Slim Top Status Bar -->
+      <header class="h-13 sticky top-0 z-30 border-b border-[#27272A] bg-[#09090B]/95 backdrop-blur px-4 sm:px-6 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <button type="button" onclick="cfToggleSidebar(true)"
+                  class="lg:hidden inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#111113] border border-[#27272A] text-[#A1A1AA] hover:text-white">
+            &#9776;
+          </button>
+          <span class="text-xs font-medium text-[#71717A] hidden sm:inline">Workspace</span>
+          <span class="text-[#3F3F46] hidden sm:inline">/</span>
+          <span class="text-xs font-semibold text-[#FAFAFA] truncate">{{ page_titles.get(eff_tab, 'Studio') }}</span>
+        </div>
+
+        <div class="flex items-center gap-2 text-xs min-w-0">
+          <!-- Gemini Pill -->
+          <span class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border whitespace-nowrap shrink-0 font-medium text-[11px]
+            {{ 'border-[#27272A] bg-[#111113] text-[#E4E4E7]' if gemini_configured else 'border-amber-700/60 bg-amber-950/30 text-amber-300' }}">
+            <span class="w-1.5 h-1.5 rounded-full {{ 'bg-emerald-400' if gemini_configured else 'bg-amber-400' }}"></span>
+            Gemini: {{ 'Connected' if gemini_configured else 'Key Missing' }}
+          </span>
+
+          <!-- Render Worker Pill -->
+          {% set nav_pct = render_status.progress_pct|default(0)|float %}
+          <a href="/queue" id="nav-render-pill" title="Click to view Render Worker queue & progress"
+             class="px-2.5 py-1 rounded-md border border-[#27272A] bg-[#111113] hover:bg-[#18181B] text-[#E4E4E7] flex items-center gap-2 min-w-0 max-w-[260px] text-[11px] transition">
+            <span id="nav-render-dot" class="w-1.5 h-1.5 rounded-full {{ 'bg-[#6366F1] cf-dot-live' if nav_pct > 0 else 'bg-[#71717A]' }} shrink-0"></span>
+            <span id="nav-render-text" class="truncate font-medium">Render: {{ render_status.current_task }}{% if nav_pct > 0 %} ({{ '%.0f'|format(nav_pct) }}%){% endif %}</span>
+            <span id="nav-render-bar-wrap" class="{{ 'inline-block' if nav_pct > 0 else 'hidden' }} w-12 h-1.5 rounded-full bg-[#27272A] overflow-hidden shrink-0">
+              <span id="nav-render-bar" class="block h-full bg-[#6366F1] transition-all duration-500" style="width: {{ nav_pct }}%"></span>
+            </span>
+          </a>
+
+          <!-- Upload Worker Pill -->
+          <a href="/queue" id="nav-upload-pill" title="Click to manage Upload Worker or skip cooldown"
+             class="px-2.5 py-1 rounded-md border border-[#27272A] bg-[#111113] hover:bg-[#18181B] text-[#A1A1AA] flex items-center gap-2 whitespace-nowrap shrink-0 text-[11px] transition">
+            <span id="nav-upload-dot" class="w-1.5 h-1.5 rounded-full bg-[#71717A] shrink-0"></span>
+            <span id="nav-upload-text" class="font-medium">Upload: {{ upload_status.current_task }}</span>
+          </a>
+        </div>
+      </header>
+
+      <!-- Main Content Container -->
+      <main class="cf-main-enter flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
 
   <!-- Floating Toast Feedback -->
-  <div id="cf-toast" class="fixed bottom-5 right-5 z-50 hidden items-center gap-2 px-4 py-2.5 rounded-xl border border-emerald-600/60 bg-slate-900/95 text-emerald-300 text-sm font-semibold shadow-2xl backdrop-blur">
+  <div id="cf-toast" class="fixed bottom-5 right-5 z-50 hidden items-center gap-2 px-3.5 py-2 rounded-lg border border-[#27272A] bg-[#18181B] text-[#FAFAFA] text-xs font-semibold shadow-2xl">
+    <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
     <span id="cf-toast-text">Done</span>
   </div>
 
-  <!-- Centered Confirmation Modal (replaces native browser top-bar confirm) -->
+  <!-- Centered Confirmation Modal -->
   <div id="cf-confirm-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-    <div class="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl p-6 transform transition-all">
-      <h3 id="cf-confirm-title" class="text-lg font-bold text-white mb-2">Confirm Action</h3>
-      <p id="cf-confirm-message" class="text-sm text-slate-300 leading-relaxed mb-6"></p>
-      <div class="flex items-center justify-end gap-3">
-        <button id="cf-confirm-cancel" type="button"
-                class="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-semibold text-slate-200 transition">
-          Cancel
-        </button>
-        <button id="cf-confirm-ok" type="button"
-                class="px-5 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-sm font-bold text-white shadow transition">
-          Confirm
-        </button>
+    <div class="w-full max-w-md rounded-xl border border-[#27272A] bg-[#111113] shadow-2xl p-5">
+      <h3 id="cf-confirm-title" class="text-base font-bold text-[#FAFAFA] mb-1.5">Confirm Action</h3>
+      <p id="cf-confirm-message" class="text-sm text-[#A1A1AA] leading-relaxed mb-5"></p>
+      <div class="flex items-center justify-end gap-2.5">
+        <button id="cf-confirm-cancel" type="button" class="cf-btn cf-btn-secondary">Cancel</button>
+        <button id="cf-confirm-ok" type="button" class="cf-btn cf-btn-danger">Confirm</button>
       </div>
     </div>
   </div>
 
   <script>
+    function cfToggleSidebar(open) {
+      const sb = document.getElementById('cf-sidebar');
+      const bd = document.getElementById('cf-sidebar-backdrop');
+      if (!sb || !bd) return;
+      sb.classList.toggle('-translate-x-full', !open);
+      bd.classList.toggle('hidden', !open);
+    }
+
     (function () {
-      // Global centered confirmation modal for any form with data-confirm="..."
       const modal = document.getElementById('cf-confirm-modal');
       const titleEl = document.getElementById('cf-confirm-title');
       const msgEl = document.getElementById('cf-confirm-message');
@@ -290,7 +463,7 @@
 
       window.cfCopyText = function (text, label) {
         const val = String(text || '');
-        const done = () => window.cfToast(`Copied ${label || 'text'} ✓`);
+        const done = () => window.cfToast(`Copied ${label || 'text'}`);
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(val).then(done).catch(() => fallbackCopy(val, done));
         } else {
@@ -321,7 +494,6 @@
         btn.innerHTML = `<span class="cf-spinner"></span>${orig}`;
       }
 
-      // Restore any disabled buttons if user navigates back via browser history (bfcache)
       window.addEventListener('pageshow', () => {
         document.querySelectorAll('button[data-loading="1"]').forEach((btn) => {
           btn.disabled = false;
@@ -358,8 +530,8 @@
             okBtn.textContent = form.dataset.confirmBtn || 'Confirm';
             const tone = form.dataset.confirmTone || 'danger';
             okBtn.className = tone === 'warn'
-              ? 'px-5 py-2.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-sm font-bold text-white shadow transition'
-              : 'px-5 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-sm font-bold text-white shadow transition';
+              ? 'cf-btn bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold border border-amber-400'
+              : 'cf-btn bg-rose-600 hover:bg-rose-500 text-white font-bold border border-rose-500';
           }
           if (modal) {
             modal.classList.remove('hidden');
@@ -367,7 +539,6 @@
           }
           return;
         }
-        // Instant visual feedback + double-click prevention on submit
         if (submitter && !form.hasAttribute('data-no-loading')) {
           setTimeout(() => showBtnLoading(submitter), 0);
         }
@@ -385,9 +556,6 @@
       cancelBtn?.addEventListener('click', closeConfirmModal);
       modal?.addEventListener('click', (e) => {
         if (e.target === modal) closeConfirmModal();
-      });
-      document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && pendingForm) closeConfirmModal();
       });
 
       let prevRenderMode = '';
@@ -423,6 +591,18 @@
           const stage = rw.progress_stage || 'idle';
           const active = !rw.paused && stage !== 'idle' && task !== 'Idle';
 
+          // Update live Review Queue badge count in sidebar
+          const revBadge = document.getElementById('nav-review-badge');
+          if (revBadge && typeof data.review_pending_count === 'number') {
+            const c = data.review_pending_count;
+            if (revBadge.textContent.trim() !== String(c)) {
+              revBadge.textContent = String(c);
+              revBadge.className = c > 0
+                ? 'px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold bg-[#6366F1] text-white'
+                : 'px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold bg-[#18181B] text-[#71717A] border border-[#27272A]';
+            }
+          }
+
           const navRenderPill = document.getElementById('nav-render-pill');
           const navRenderDot = document.getElementById('nav-render-dot');
           const navText = document.getElementById('nav-render-text');
@@ -436,14 +616,14 @@
           if (navRenderPill && navRenderDot && renderMode !== prevRenderMode) {
             prevRenderMode = renderMode;
             if (renderMode === 'active') {
-              navRenderPill.className = 'px-3.5 py-1.5 rounded-full border border-indigo-500/60 bg-gradient-to-r from-indigo-950/80 to-slate-900 hover:border-indigo-400 text-indigo-100 flex items-center gap-2 min-w-0 max-w-[290px] shadow-md shadow-indigo-950/40 transition';
-              navRenderDot.className = 'w-2 h-2 rounded-full bg-indigo-400 cf-dot-live shrink-0';
+              navRenderPill.className = 'px-2.5 py-1 rounded-md border border-[#6366F1]/50 bg-[#6366F1]/10 hover:bg-[#6366F1]/20 text-[#FAFAFA] flex items-center gap-2 min-w-0 max-w-[260px] text-[11px] transition';
+              navRenderDot.className = 'w-1.5 h-1.5 rounded-full bg-[#6366F1] cf-dot-live shrink-0';
             } else if (renderMode === 'paused') {
-              navRenderPill.className = 'px-3.5 py-1.5 rounded-full border border-rose-500/50 bg-rose-950/60 hover:border-rose-400 text-rose-200 flex items-center gap-2 min-w-0 max-w-[290px] transition';
-              navRenderDot.className = 'w-2 h-2 rounded-full bg-rose-400 shrink-0';
+              navRenderPill.className = 'px-2.5 py-1 rounded-md border border-rose-500/40 bg-rose-950/30 text-rose-200 flex items-center gap-2 min-w-0 max-w-[260px] text-[11px] transition';
+              navRenderDot.className = 'w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0';
             } else {
-              navRenderPill.className = 'px-3.5 py-1.5 rounded-full border border-slate-700/80 bg-slate-800/90 hover:border-indigo-500/70 text-slate-300 flex items-center gap-2 min-w-0 max-w-[290px] transition';
-              navRenderDot.className = 'w-2 h-2 rounded-full bg-slate-500 shrink-0';
+              navRenderPill.className = 'px-2.5 py-1 rounded-md border border-[#27272A] bg-[#111113] hover:bg-[#18181B] text-[#A1A1AA] flex items-center gap-2 min-w-0 max-w-[260px] text-[11px] transition';
+              navRenderDot.className = 'w-1.5 h-1.5 rounded-full bg-[#71717A] shrink-0';
             }
           }
           if (navBarWrap && navBar) {
@@ -479,20 +659,20 @@
                 const mm = String(Math.floor(secLeft / 60)).padStart(2, '0');
                 const ss = String(secLeft % 60).padStart(2, '0');
                 const loc = targetDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
-                navUploadPill.className = 'px-3.5 py-1.5 rounded-full border border-amber-500/60 bg-gradient-to-r from-amber-950/80 to-slate-900 hover:border-amber-400 text-amber-200 flex items-center gap-2 whitespace-nowrap shrink-0 shadow-md shadow-amber-950/40 transition';
-                navUploadDot.className = 'w-2 h-2 rounded-full bg-amber-400 cf-dot-live shrink-0';
-                navUploadText.innerHTML = `<span class="text-amber-300 font-bold">Cooldown</span> <span id="nav-cd-timer" class="font-mono font-bold text-white">${mm}:${ss}</span> <span class="text-amber-200/75 text-[11px]">&bull; ${loc}</span>`;
+                navUploadPill.className = 'px-2.5 py-1 rounded-md border border-amber-500/40 bg-amber-950/30 text-amber-200 flex items-center gap-2 whitespace-nowrap shrink-0 text-[11px] transition';
+                navUploadDot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400 cf-dot-live shrink-0';
+                navUploadText.innerHTML = `<span class="text-amber-300 font-semibold">Cooldown</span> <span id="nav-cd-timer" class="font-mono font-bold text-[#FAFAFA]">${mm}:${ss}</span> <span class="text-amber-200/70">&bull; ${loc}</span>`;
               } else if (uploadMode === 'uploading') {
-                navUploadPill.className = 'px-3.5 py-1.5 rounded-full border border-emerald-500/60 bg-gradient-to-r from-emerald-950/80 to-slate-900 hover:border-emerald-400 text-emerald-200 flex items-center gap-2 whitespace-nowrap shrink-0 shadow-md shadow-emerald-950/40 transition';
-                navUploadDot.className = 'w-2 h-2 rounded-full bg-emerald-400 cf-dot-live shrink-0';
-                navUploadText.innerHTML = `<span class="font-bold text-emerald-300">${uTask}</span>`;
+                navUploadPill.className = 'px-2.5 py-1 rounded-md border border-emerald-500/40 bg-emerald-950/30 text-emerald-200 flex items-center gap-2 whitespace-nowrap shrink-0 text-[11px] transition';
+                navUploadDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400 cf-dot-live shrink-0';
+                navUploadText.innerHTML = `<span class="font-semibold text-emerald-300">${uTask}</span>`;
               } else if (uploadMode === 'paused') {
-                navUploadPill.className = 'px-3.5 py-1.5 rounded-full border border-rose-500/50 bg-rose-950/60 hover:border-rose-400 text-rose-200 flex items-center gap-2 whitespace-nowrap shrink-0 transition';
-                navUploadDot.className = 'w-2 h-2 rounded-full bg-rose-400 shrink-0';
+                navUploadPill.className = 'px-2.5 py-1 rounded-md border border-rose-500/40 bg-rose-950/30 text-rose-200 flex items-center gap-2 whitespace-nowrap shrink-0 text-[11px] transition';
+                navUploadDot.className = 'w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0';
                 navUploadText.textContent = 'Upload: Paused';
               } else {
-                navUploadPill.className = 'px-3.5 py-1.5 rounded-full border border-slate-700/80 bg-slate-800/90 hover:border-indigo-500/70 text-slate-300 flex items-center gap-2 whitespace-nowrap shrink-0 transition';
-                navUploadDot.className = 'w-2 h-2 rounded-full bg-slate-500 shrink-0';
+                navUploadPill.className = 'px-2.5 py-1 rounded-md border border-[#27272A] bg-[#111113] hover:bg-[#18181B] text-[#A1A1AA] flex items-center gap-2 whitespace-nowrap shrink-0 text-[11px] transition';
+                navUploadDot.className = 'w-1.5 h-1.5 rounded-full bg-[#71717A] shrink-0';
                 navUploadText.textContent = `Upload: ${localizeUtcText(uTask)}`;
               }
             }
@@ -504,7 +684,6 @@
       pollWorkerProgress();
       setInterval(pollWorkerProgress, 2500);
 
-      // Zero-DOM-thrash 1-second tick: mutates ONLY textContent of #nav-cd-timer
       setInterval(() => {
         const t = window.__cfCooldownTarget;
         const timerEl = document.getElementById('nav-cd-timer');
@@ -515,7 +694,6 @@
         timerEl.textContent = `${mm}:${ss}`;
       }, 1000);
 
-      // Hydrate video file size badges (MB) even without restarting the server
       document.querySelectorAll('.cf-video-size[data-size-url]').forEach(async (el) => {
         if (el.textContent.trim()) return;
         const url = el.getAttribute('data-size-url');
@@ -523,9 +701,7 @@
         try {
           let bytes = 0;
           const headRes = await fetch(url, { method: 'HEAD' });
-          if (headRes.ok) {
-            bytes = Number(headRes.headers.get('content-length') || 0);
-          }
+          if (headRes.ok) bytes = Number(headRes.headers.get('content-length') || 0);
           if (!bytes) {
             const rangeRes = await fetch(url, { headers: { Range: 'bytes=0-0' } });
             const cr = rangeRes.headers.get('content-range') || '';

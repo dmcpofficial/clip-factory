@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import cv2
 import numpy as np
@@ -15,48 +15,138 @@ class FrameCrop:
     center_x: float  # normalized 0.0 .. 1.0
     center_y: float  # normalized 0.0 .. 1.0
     is_cut: bool = False
-    mode: str = "single"  # "single" | "split" (parallel top/bottom 2-speaker view)
+    mode: str = "single"  # "single" | "split" | "wide_blur" | "wide_black"
     secondary_x: float = 0.5
     secondary_y: float = 0.45
 
 
-def detect_scene_cut_frames(video_path: Path, start_sec: float, end_sec: float, fps: float) -> list[int]:
-    """Use PySceneDetect ContentDetector to locate hard camera cuts within [start_sec, end_sec]."""
-    cut_frames: list[int] = []
-    try:
-        from scenedetect import ContentDetector, SceneManager, open_video
+def _frame_hsv_histogram(frame_bgr: np.ndarray) -> np.ndarray:
+    """Compute a fast L1-normalized 2D Hue-Saturation histogram on a downscaled thumbnail."""
+    small = cv2.resize(frame_bgr, (160, 90), interpolation=cv2.INTER_AREA)
+    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+    hist = cv2.calcHist([hsv], [0, 1], None, [24, 16], [0, 180, 0, 256]).astype(np.float32)
+    total = float(hist.sum())
+    if total > 0.0:
+        hist /= total
+    return hist
 
-        video = open_video(str(video_path))
-        video.seek(start_sec)
-        scene_manager = SceneManager()
-        scene_manager.add_detector(ContentDetector(threshold=27.0))
-        scene_manager.detect_scenes(video=video, end_time=end_sec)
-        scenes = scene_manager.get_scene_list()
-        start_frame = int(round(start_sec * fps))
-        for scene_start, _scene_end in scenes[1:]:
-            rel_frame = max(0, scene_start.get_frames() - start_frame)
-            cut_frames.append(rel_frame)
-    except Exception:
-        pass
-    return sorted(set(cut_frames))
+
+def detect_histogram_scene_cuts(
+    cap: cv2.VideoCapture,
+    start_frame: int,
+    total_frames: int,
+    fps: float,
+    *,
+    hist_threshold: float = 0.34,
+    luma_threshold: float = 24.0,
+    min_cut_gap_sec: float = 0.35,
+    on_progress: Callable[[float, str], None] | None = None,
+) -> list[int]:
+    """
+    Fast frame-histogram scene-cut detector (Bhattacharyya distance + mean luminance jump).
+    Scans every 2nd frame for speed and refines cut boundaries to the exact frame so
+    EMA smoothing resets immediately on frame 1 of any hard camera cut.
+    """
+    if total_frames < 4:
+        return []
+
+    min_gap_frames = max(3, int(round(min_cut_gap_sec * fps)))
+    step = 2 if total_frames > 90 else 1
+    cuts: list[int] = []
+
+    cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
+    prev_hist: np.ndarray | None = None
+    prev_luma: float = 0.0
+    prev_rel: int = 0
+    last_cut: int = -min_gap_frames
+
+    rel = 0
+    while rel < total_frames:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        if rel % step == 0:
+            hist = _frame_hsv_histogram(frame)
+            luma = float(np.mean(cv2.resize(frame, (80, 45), interpolation=cv2.INTER_AREA)))
+            if prev_hist is not None and (rel - last_cut) >= min_gap_frames:
+                dist = float(cv2.compareHist(prev_hist, hist, cv2.HISTCMP_BHATTACHARYYA))
+                luma_diff = abs(luma - prev_luma)
+                # Hard cut: strong color/composition change OR moderate change + sharp exposure/angle flip
+                if dist >= hist_threshold or (dist >= (hist_threshold * 0.78) and luma_diff >= luma_threshold):
+                    exact_cut = rel
+                    if step > 1 and rel - prev_rel > 1:
+                        # Refine exact boundary frame between prev_rel and rel
+                        cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame + prev_rel + 1)
+                        ok_mid, mid_frame = cap.read()
+                        if ok_mid:
+                            mid_hist = _frame_hsv_histogram(mid_frame)
+                            d_prev = float(cv2.compareHist(prev_hist, mid_hist, cv2.HISTCMP_BHATTACHARYYA))
+                            d_curr = float(cv2.compareHist(mid_hist, hist, cv2.HISTCMP_BHATTACHARYYA))
+                            if d_prev >= d_curr:
+                                exact_cut = prev_rel + 1
+                        # Restore capture position right after `rel`
+                        cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame + rel + 1)
+                    cuts.append(exact_cut)
+                    last_cut = exact_cut
+            prev_hist = hist
+            prev_luma = luma
+            prev_rel = rel
+            if on_progress and (rel % 30 == 0):
+                on_progress(min(30.0, (rel / max(1, total_frames)) * 30.0), "Detecting camera scene cuts...")
+        rel += 1
+
+    return sorted(set(c for c in cuts if 0 < c < total_frames))
+
+
+def detect_scene_cut_frames(video_path: Path, start_sec: float, end_sec: float, fps: float) -> list[int]:
+    """Locate hard camera cuts via fast frame-histogram detector (with optional PySceneDetect merge)."""
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        return []
+    start_frame = int(round(start_sec * fps))
+    total_frames = max(1, int(round((end_sec - start_sec) * fps)))
+    try:
+        return detect_histogram_scene_cuts(cap, start_frame, total_frames, fps)
+    finally:
+        cap.release()
 
 
 class ActiveSpeakerTracker:
     """
-    Tripod-locked face + upper-body camera tracker using OpenCV YuNet ONNX.
-    - Detects 3/4 profile podcast faces accurately (no Haar Cascade wobble).
-    - Computes per-shot median framing to eliminate micro-shaking completely.
-    - Detects 2-person wide shots and produces clean parallel split-screen / reaction cutaways.
+    Pro-quality active speaker camera tracker:
+      1. Fast HSV histogram scene-cut detection -> immediate EMA reset on frame 1 of every camera cut.
+      2. OpenCV YuNet ONNX face detection (accurate on 3/4 podcast angles) + MediaPipe Face Mesh
+         (`FaceLandmarker`) mouth-openness variance paired with Whisper speech timestamps to lock
+         onto the active speaker when 2+ faces share the frame.
+      3. Automatic 2-speaker top/bottom split-screen when 2 faces appear in a balanced wide shot (>1.5s).
+      4. Smart Wide-Frame Fallback: when a shot (>1.5s) has no prominent speaking face (charts, slides,
+         screen-shares, wide action stunts), automatically renders a crisp 16:9 fit-to-width frame over
+         a subtly blurred (or plain black if rules forbid blur) vertical background.
     """
 
     DETECT_W = 640
     DETECT_H = 360
 
-    def __init__(self, allow_camera_switching: bool = True) -> None:
+    # MediaPipe Face Mesh inner-lip landmarks (upper/lower inner lip + left/right mouth corners)
+    _MP_UPPER_LIP = 13
+    _MP_LOWER_LIP = 14
+    _MP_LEFT_CORNER = 78
+    _MP_RIGHT_CORNER = 308
+
+    def __init__(
+        self,
+        allow_camera_switching: bool = True,
+        forbid_blurred_bg: bool = False,
+        prefer_split_screen: bool = True,
+    ) -> None:
         self.allow_camera_switching = allow_camera_switching
+        self.forbid_blurred_bg = forbid_blurred_bg
+        self.prefer_split_screen = prefer_split_screen
         self._yunet = None
         self._haar = None
+        self._landmarker = None
         self._init_detector()
+        self._init_mediapipe_landmarker()
 
     def _init_detector(self) -> None:
         model_path = settings.assets_dir / "models" / "face_detection_yunet_2023mar.onnx"
@@ -66,7 +156,7 @@ class ActiveSpeakerTracker:
                     str(model_path),
                     "",
                     (self.DETECT_W, self.DETECT_H),
-                    0.60,
+                    0.58,
                     0.30,
                     10,
                 )
@@ -78,15 +168,45 @@ class ActiveSpeakerTracker:
         if cascade_path.exists():
             self._haar = cv2.CascadeClassifier(str(cascade_path))
 
+    def _init_mediapipe_landmarker(self) -> None:
+        """Initialize MediaPipe Tasks FaceLandmarker for true lip-openness active-speaker tracking."""
+        task_path = settings.assets_dir / "models" / "face_landmarker.task"
+        if not task_path.exists():
+            return
+        try:
+            import mediapipe as mp
+            from mediapipe.tasks import python as mp_python
+            from mediapipe.tasks.python import vision as mp_vision
+
+            options = mp_vision.FaceLandmarkerOptions(
+                base_options=mp_python.BaseOptions(model_asset_path=str(task_path)),
+                running_mode=mp_vision.RunningMode.IMAGE,
+                num_faces=4,
+                min_face_detection_confidence=0.45,
+                min_face_presence_confidence=0.45,
+                output_face_blendshapes=False,
+                output_facial_transformation_matrixes=False,
+            )
+            self._landmarker = mp_vision.FaceLandmarker.create_from_options(options)
+            self._mp_image_cls = mp.Image
+            self._mp_srgb = mp.ImageFormat.SRGB
+        except Exception:
+            self._landmarker = None
+
     def close(self) -> None:
         self._yunet = None
+        if self._landmarker is not None:
+            try:
+                self._landmarker.close()
+            except Exception:
+                pass
+            self._landmarker = None
 
     def _detect_faces_with_mouth(
         self, frame_bgr: np.ndarray
     ) -> list[tuple[float, float, float, float, float, tuple[float, float, float, float]]]:
         """
         Return list of normalized (cx, cy_upper_body, fw, fh, score, mouth_box_norm) sorted by x ascending.
-        Uses YuNet's mouth corner landmarks (f[10..13]) when available for true active-speaker lip tracking.
         """
         h, w = frame_bgr.shape[:2]
         if w == 0 or h == 0:
@@ -101,13 +221,12 @@ class ActiveSpeakerTracker:
                 for f in faces:
                     fx, fy, fw, fh = float(f[0]), float(f[1]), float(f[2]), float(f[3])
                     score = float(f[14])
-                    if fw < 18 or fh < 18 or score < 0.60:
+                    if fw < 18 or fh < 18 or score < 0.58:
                         continue
                     nx = (fx + fw * 0.5) / self.DETECT_W
                     ny = (fy + fh * 0.88) / self.DETECT_H
                     nw = fw / self.DETECT_W
                     nh = fh / self.DETECT_H
-                    # YuNet landmarks: f[10],f[11] = right mouth corner; f[12],f[13] = left mouth corner
                     if len(f) >= 14 and f[10] > 0 and f[12] > 0:
                         mcx = ((float(f[10]) + float(f[12])) * 0.5) / self.DETECT_W
                         mcy = ((float(f[11]) + float(f[13])) * 0.5) / self.DETECT_H
@@ -158,6 +277,39 @@ class ActiveSpeakerTracker:
             results.sort(key=lambda r: r[0])
         return results
 
+    def _measure_mediapipe_mouth_openness(self, frame_bgr: np.ndarray) -> list[tuple[float, float, float]]:
+        """
+        Run MediaPipe FaceLandmarker on a frame and return [(face_cx, face_cy, mouth_open_ratio), ...]
+        where `mouth_open_ratio` = inner lip vertical gap / mouth corner width.
+        """
+        if self._landmarker is None:
+            return []
+        try:
+            small_rgb = cv2.cvtColor(
+                cv2.resize(frame_bgr, (self.DETECT_W, self.DETECT_H), interpolation=cv2.INTER_AREA),
+                cv2.COLOR_BGR2RGB,
+            )
+            mp_img = self._mp_image_cls(image_format=self._mp_srgb, data=small_rgb)
+            res = self._landmarker.detect(mp_img)
+            out: list[tuple[float, float, float]] = []
+            for lms in (res.face_landmarks or []):
+                if len(lms) <= self._MP_RIGHT_CORNER:
+                    continue
+                up = lms[self._MP_UPPER_LIP]
+                lo = lms[self._MP_LOWER_LIP]
+                lc = lms[self._MP_LEFT_CORNER]
+                rc = lms[self._MP_RIGHT_CORNER]
+                mouth_w = max(1e-4, float(np.hypot(rc.x - lc.x, rc.y - lc.y)))
+                mouth_h = float(np.hypot(lo.x - up.x, lo.y - up.y))
+                open_ratio = mouth_h / mouth_w
+                # Nose/face center approximation
+                fcx = float(np.clip((lc.x + rc.x) * 0.5, 0.08, 0.92))
+                fcy = float(np.clip((up.y + lo.y) * 0.5, 0.20, 0.70))
+                out.append((fcx, fcy, open_ratio))
+            return out
+        except Exception:
+            return []
+
     @staticmethod
     def _mouth_patch_gray(frame_bgr: np.ndarray, mouth_box: tuple[float, float, float, float]) -> np.ndarray | None:
         h, w = frame_bgr.shape[:2]
@@ -170,6 +322,15 @@ class ActiveSpeakerTracker:
         roi = cv2.cvtColor(frame_bgr[y1:y2, x1:x2], cv2.COLOR_BGR2GRAY)
         return cv2.resize(roi, (32, 20), interpolation=cv2.INTER_AREA)
 
+    @staticmethod
+    def _is_speech_active(t_rel: float, speech_intervals: list[tuple[float, float]] | None) -> bool:
+        if not speech_intervals:
+            return True
+        for s, e in speech_intervals:
+            if (s - 0.12) <= t_rel <= (e + 0.12):
+                return True
+        return False
+
     def _detect_faces(self, frame_bgr: np.ndarray) -> list[tuple[float, float, float, float, float]]:
         return [(f[0], f[1], f[2], f[3], f[4]) for f in self._detect_faces_with_mouth(frame_bgr)]
 
@@ -178,11 +339,18 @@ class ActiveSpeakerTracker:
         video_path: str | Path,
         start_sec: float,
         end_sec: float,
+        *,
+        speech_intervals: list[tuple[float, float]] | None = None,
+        on_progress: Callable[[float, str], None] | None = None,
     ) -> tuple[list[FrameCrop], float, int, int]:
         """
-        Compute tripod-locked, zero-shake normalized crop crops per frame.
-        - Locks each camera shot to the median face/upper-body center (zero micro-jitter).
-        - On 2-person wide shots, switches cleanly between speaker & parallel split-screen / other party.
+        Compute pro-grade normalized crop track per frame:
+          - Fast HSV histogram scene cuts -> immediate EMA reset on frame 1 of every cut.
+          - Balanced 2-speaker wide shots (>1.5s) -> clean top/bottom 9:16 split-screen.
+          - Unbalanced 2+ face frames -> MediaPipe Face Mesh mouth-openness variance paired with
+            Whisper speech timestamps locks onto the active speaker.
+          - No prominent face (>1.5s, e.g. charts/slides/screen-shares/stunts) -> Smart Wide-Frame
+            Fallback (`wide_blur` or `wide_black`).
         """
         vpath = Path(video_path)
         cap = cv2.VideoCapture(str(vpath))
@@ -197,26 +365,42 @@ class ActiveSpeakerTracker:
 
         start_frame = int(round(start_sec * fps))
         total_frames = max(1, int(round((end_sec - start_sec) * fps)))
-        cut_frames = [c for c in detect_scene_cut_frames(vpath, start_sec, end_sec, fps) if 0 < c < total_frames]
+
+        if on_progress:
+            on_progress(2.0, "Scanning histogram scene cuts...")
+        cut_frames = detect_histogram_scene_cuts(
+            cap, start_frame, total_frames, fps, on_progress=on_progress
+        )
 
         # Build shot boundaries: [(s0, s1), (s1, s2), ...]
         boundaries = [0] + cut_frames + [total_frames]
-        shots = [(boundaries[i], boundaries[i + 1]) for i in range(len(boundaries) - 1) if boundaries[i + 1] > boundaries[i]]
+        shots = [
+            (boundaries[i], boundaries[i + 1])
+            for i in range(len(boundaries) - 1)
+            if boundaries[i + 1] > boundaries[i]
+        ]
 
         track: list[FrameCrop] = []
         last_locked = (0.5, 0.45)
+        total_shots = max(1, len(shots))
+        wide_fallback_mode = "wide_black" if self.forbid_blurred_bg else "wide_blur"
 
         for shot_idx, (s_start, s_end) in enumerate(shots):
+            if on_progress:
+                pct = 30.0 + (shot_idx / total_shots) * 68.0
+                on_progress(pct, f"Face & lip tracking shot {shot_idx + 1}/{total_shots}...")
+
             shot_len = s_end - s_start
-            # Sample up to 16 frames evenly across this shot
-            n_samples = min(shot_len, max(3, min(16, shot_len // max(1, int(fps * 0.4)))))
+            shot_sec = shot_len / fps
+            # Sample densely enough (~3 Hz, up to 24 frames per shot) for accurate lip-openness variance
+            n_samples = min(shot_len, max(4, min(24, int(round(shot_sec * 3.0)))))
             sample_indices = sorted(set(int(round(x)) for x in np.linspace(s_start, s_end - 1, n_samples)))
 
-            single_pts: list[tuple[float, float]] = []
-            two_person_left: list[tuple[float, float]] = []
-            two_person_right: list[tuple[float, float]] = []
-            left_mouth_boxes: list[tuple[float, float, float, float]] = []
-            right_mouth_boxes: list[tuple[float, float, float, float]] = []
+            sampled_frames_data: list[dict[str, Any]] = []
+            two_balanced_left: list[tuple[float, float]] = []
+            two_balanced_right: list[tuple[float, float]] = []
+            multi_face_count = 0
+            prominent_face_frames = 0
 
             for rel_f in sample_indices:
                 cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame + rel_f)
@@ -224,142 +408,231 @@ class ActiveSpeakerTracker:
                 if not ok:
                     continue
                 faces = self._detect_faces_with_mouth(frame)
-                if not faces:
-                    continue
+                t_rel = rel_f / fps
+                speech_on = self._is_speech_active(t_rel, speech_intervals)
 
-                if len(faces) >= 2:
-                    # Pick the two largest foreground faces (reject tiny background posters/reflections)
-                    fg_faces = [f for f in faces if f[2] >= 0.065 and f[4] >= 0.68]
-                    if len(fg_faces) >= 2:
-                        top_two = sorted(fg_faces, key=lambda f: f[2] * f[3], reverse=True)[:2]
-                        top_two.sort(key=lambda f: f[0])
-                        left_f, right_f = top_two[0], top_two[1]
-                        l_area = max(1e-5, left_f[2] * left_f[3])
-                        r_area = max(1e-5, right_f[2] * right_f[3])
-                        area_ratio = l_area / r_area
-                        # Require 2 distinct speakers on opposite halves (never the same person!)
-                        if (
-                            left_f[0] <= 0.44
-                            and right_f[0] >= 0.56
-                            and (right_f[0] - left_f[0]) >= 0.34
-                            and 0.45 <= area_ratio <= 2.2
-                        ):
-                            two_person_left.append((left_f[0], left_f[1]))
-                            two_person_right.append((right_f[0], right_f[1]))
-                            left_mouth_boxes.append(left_f[5])
-                            right_mouth_boxes.append(right_f[5])
-                            continue
+                prominent = [f for f in faces if f[2] >= 0.055 and f[4] >= 0.62]
+                if prominent:
+                    prominent_face_frames += 1
 
-                # Single dominant face (largest area * confidence)
-                best = max(faces, key=lambda f: (f[2] * f[3]) * f[4])
-                single_pts.append((best[0], best[1]))
+                mp_mouths: list[tuple[float, float, float]] = []
+                if len(prominent) >= 2:
+                    multi_face_count += 1
+                    # Run MediaPipe Face Mesh lip openness on multi-face frames
+                    mp_mouths = self._measure_mediapipe_mouth_openness(frame)
 
-            is_two_shot = len(two_person_left) >= max(2, int(len(sample_indices) * 0.35))
+                    top_two = sorted(prominent, key=lambda f: f[2] * f[3], reverse=True)[:2]
+                    top_two.sort(key=lambda f: f[0])
+                    left_f, right_f = top_two[0], top_two[1]
+                    l_area = max(1e-5, left_f[2] * left_f[3])
+                    r_area = max(1e-5, right_f[2] * right_f[3])
+                    area_ratio = l_area / r_area
+                    # Balanced 2-speaker wide shot criteria
+                    if (
+                        left_f[0] <= 0.44
+                        and right_f[0] >= 0.56
+                        and (right_f[0] - left_f[0]) >= 0.34
+                        and 0.52 <= area_ratio <= 1.92
+                    ):
+                        two_balanced_left.append((left_f[0], left_f[1]))
+                        two_balanced_right.append((right_f[0], right_f[1]))
 
-            if is_two_shot and self.allow_camera_switching:
-                lx = float(np.median([p[0] for p in two_person_left]))
-                ly = float(np.median([p[1] for p in two_person_left]))
-                rx = float(np.median([p[0] for p in two_person_right]))
-                ry = float(np.median([p[1] for p in two_person_right]))
-                last_locked = (lx, ly)
+                sampled_frames_data.append({
+                    "rel_f": rel_f,
+                    "t_rel": t_rel,
+                    "speech_on": speech_on,
+                    "faces": faces,
+                    "prominent": prominent,
+                    "mp_mouths": mp_mouths,
+                    "frame": frame if len(prominent) >= 2 else None,
+                })
 
-                # Compute median mouth ROIs for true lip-motion active-speaker detection!
-                l_mbox = tuple(float(np.median([b[i] for b in left_mouth_boxes])) for i in range(4))
-                r_mbox = tuple(float(np.median([b[i] for b in right_mouth_boxes])) for i in range(4))
+            n_valid = max(1, len(sampled_frames_data))
 
-                # Measure lip-motion energy in ~2.2s speaker windows (hysteresis prevents rapid flickering)
-                win_frames = max(int(fps * 2.2), 1)
-                n_wins = max(1, (shot_len + win_frames - 1) // win_frames)
-                win_modes: list[str] = []
-                for wi in range(n_wins):
-                    w0 = s_start + wi * win_frames
-                    w1 = min(s_end - 1, w0 + win_frames - 1)
-                    # Sample 4 quick pairs inside this 2.2s window to compare Left vs Right lip motion
-                    pts = sorted(set(int(round(x)) for x in np.linspace(w0, w1, min(6, max(2, w1 - w0 + 1)))))
-                    l_energy = 0.0
-                    r_energy = 0.0
-                    prev_lp = None
-                    prev_rp = None
-                    for rf in pts:
-                        cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame + rf)
-                        ok_m, fr_m = cap.read()
-                        if not ok_m:
-                            continue
-                        lp = self._mouth_patch_gray(fr_m, l_mbox)
-                        rp = self._mouth_patch_gray(fr_m, r_mbox)
-                        if lp is not None and prev_lp is not None:
-                            l_energy += float(np.mean(cv2.absdiff(lp, prev_lp)))
-                        if rp is not None and prev_rp is not None:
-                            r_energy += float(np.mean(cv2.absdiff(rp, prev_rp)))
-                        prev_lp, prev_rp = lp, rp
-
-                    # Decide active speaker: >25% lip-motion advantage locks onto speaker; tied/both talking -> split!
-                    if l_energy > (r_energy * 1.25 + 1.5):
-                        win_modes.append("left")
-                    elif r_energy > (l_energy * 1.25 + 1.5):
-                        win_modes.append("right")
-                    else:
-                        win_modes.append("split")
-
-                prev_mode = ""
-                for local_i in range(shot_len):
-                    wi = min(n_wins - 1, local_i // win_frames)
-                    m_choice = win_modes[wi]
-                    is_cut = (local_i == 0 and shot_idx > 0) or (local_i > 0 and m_choice != prev_mode)
-                    prev_mode = m_choice
-                    if m_choice == "split":
-                        track.append(FrameCrop(
-                            center_x=lx,
-                            center_y=ly,
-                            is_cut=is_cut,
-                            mode="split",
-                            secondary_x=rx,
-                            secondary_y=ry,
-                        ))
-                    elif m_choice == "left":
-                        track.append(FrameCrop(center_x=lx, center_y=ly, is_cut=is_cut, mode="single"))
-                    else:
-                        track.append(FrameCrop(center_x=rx, center_y=ry, is_cut=is_cut, mode="single"))
-            else:
-                # Tripod-locked single-speaker framing (rock-steady median position)
-                all_pts = single_pts or two_person_left or two_person_right
-                if all_pts:
-                    mx = float(np.median([p[0] for p in all_pts]))
-                    my = float(np.median([p[1] for p in all_pts]))
-                    last_locked = (mx, my)
-                else:
-                    mx, my = last_locked
-
+            # CASE 1: Smart Wide-Frame Fallback — no prominent speaking face for >1.5s (charts, slides, screen-shares, stunts)
+            is_no_face_wide = (shot_sec >= 1.5) and ((prominent_face_frames / n_valid) < 0.25)
+            if is_no_face_wide:
                 for local_i in range(shot_len):
                     track.append(
                         FrameCrop(
-                            center_x=mx,
-                            center_y=my,
+                            center_x=0.5,
+                            center_y=0.5,
                             is_cut=(local_i == 0 and shot_idx > 0),
-                            mode="single",
+                            mode=wide_fallback_mode,
                         )
                     )
+                continue
 
+            # CASE 2: Balanced 2-speaker wide shot (>1.5s) -> clean top/bottom 9:16 split-screen
+            is_balanced_two_shot = (
+                self.allow_camera_switching
+                and self.prefer_split_screen
+                and (shot_sec >= 1.5)
+                and (len(two_balanced_left) >= max(2, int(n_valid * 0.40)))
+            )
+            if is_balanced_two_shot:
+                lx = float(np.median([p[0] for p in two_balanced_left]))
+                ly = float(np.median([p[1] for p in two_balanced_left]))
+                rx = float(np.median([p[0] for p in two_balanced_right]))
+                ry = float(np.median([p[1] for p in two_balanced_right]))
+                last_locked = (lx, ly)
+                for local_i in range(shot_len):
+                    track.append(
+                        FrameCrop(
+                            center_x=lx,
+                            center_y=ly,
+                            is_cut=(local_i == 0 and shot_idx > 0),
+                            mode="split",
+                            secondary_x=rx,
+                            secondary_y=ry,
+                        )
+                    )
+                continue
+
+            # CASE 3: Multi-face frame (not balanced split-screen) -> MediaPipe Face Mesh lip-sync active speaker lock!
+            if multi_face_count >= max(2, int(n_valid * 0.30)):
+                # Cluster persistent face X positions into speaker slots (e.g. left / middle / right)
+                clusters: list[dict[str, Any]] = []
+                for sd in sampled_frames_data:
+                    for f in sd["prominent"]:
+                        fx, fy, fw, fh, fscore, mbox = f
+                        matched_c = None
+                        best_dx = 0.14
+                        for cl in clusters:
+                            dx = abs(fx - cl["cx_avg"])
+                            if dx < best_dx:
+                                best_dx = dx
+                                matched_c = cl
+                        if matched_c is None:
+                            matched_c = {
+                                "xs": [],
+                                "ys": [],
+                                "areas": [],
+                                "cx_avg": fx,
+                                "lip_vals_speech": [],
+                                "lip_vals_all": [],
+                                "mouth_patches": [],
+                            }
+                            clusters.append(matched_c)
+                        matched_c["xs"].append(fx)
+                        matched_c["ys"].append(fy)
+                        matched_c["areas"].append(fw * fh * fscore)
+                        matched_c["cx_avg"] = float(np.mean(matched_c["xs"]))
+
+                        # Match nearest MediaPipe Face Mesh mouth-openness measurement to this face
+                        if sd["mp_mouths"]:
+                            best_mp = min(sd["mp_mouths"], key=lambda m: abs(m[0] - fx))
+                            if abs(best_mp[0] - fx) < 0.15:
+                                matched_c["lip_vals_all"].append(best_mp[2])
+                                if sd["speech_on"]:
+                                    matched_c["lip_vals_speech"].append(best_mp[2])
+                        # Also capture mouth patch for fallback temporal diff if MediaPipe missed a small face
+                        if sd["frame"] is not None:
+                            patch = self._mouth_patch_gray(sd["frame"], mbox)
+                            if patch is not None:
+                                matched_c["mouth_patches"].append((sd["speech_on"], patch))
+
+                # Score each speaker cluster by MediaPipe mouth-openness variance during speech (fallback: mouth patch diff)
+                best_cluster = None
+                best_activity = -1.0
+                for cl in clusters:
+                    if len(cl["xs"]) < 2:
+                        continue
+                    lip_series = cl["lip_vals_speech"] if len(cl["lip_vals_speech"]) >= 3 else cl["lip_vals_all"]
+                    if len(lip_series) >= 3:
+                        # Variance + range of mouth openness = direct measure of active lip movement!
+                        lip_var = float(np.var(lip_series)) * 100.0 + float(np.ptp(lip_series)) * 2.5
+                    elif len(cl["mouth_patches"]) >= 2:
+                        diffs = [
+                            float(np.mean(np.abs(cl["mouth_patches"][k][1].astype(np.float32) - cl["mouth_patches"][k - 1][1].astype(np.float32))))
+                            * (1.3 if cl["mouth_patches"][k][0] else 0.7)
+                            for k in range(1, len(cl["mouth_patches"]))
+                        ]
+                        lip_var = float(np.mean(diffs)) / 10.0
+                    else:
+                        lip_var = 0.0
+                    prominence_bonus = float(np.median(cl["areas"])) * 1.5
+                    activity = lip_var + prominence_bonus
+                    if activity > best_activity:
+                        best_activity = activity
+                        best_cluster = cl
+
+                if best_cluster is not None:
+                    ax = float(np.clip(np.median(best_cluster["xs"]), 0.08, 0.92))
+                    ay = float(np.clip(np.median(best_cluster["ys"]), 0.25, 0.58))
+                    # Immediate EMA reset on scene cut!
+                    ema_x, ema_y = ax, ay
+                    for local_i in range(shot_len):
+                        track.append(
+                            FrameCrop(
+                                center_x=ema_x,
+                                center_y=ema_y,
+                                is_cut=(local_i == 0 and shot_idx > 0),
+                                mode="single",
+                            )
+                        )
+                    last_locked = (ema_x, ema_y)
+                    continue
+
+            # CASE 4: Standard single-speaker shot -> immediate EMA reset on cut + deadband smooth tracking
+            raw_pts: list[tuple[int, float, float]] = []
+            for sd in sampled_frames_data:
+                faces = sd["faces"]
+                if not faces:
+                    continue
+                best = max(faces, key=lambda f: (f[2] * f[3]) * f[4])
+                raw_pts.append((sd["rel_f"], best[0], best[1]))
+
+            if raw_pts:
+                # Immediately snap EMA on frame 1 of this shot to the initial speaker position (zero cross-cut slide!)
+                init_window = raw_pts[: min(3, len(raw_pts))]
+                ema_x = float(np.median([p[1] for p in init_window]))
+                ema_y = float(np.median([p[2] for p in init_window]))
+            else:
+                ema_x, ema_y = last_locked
+
+            deadband = 0.035  # Ignore micro-jitter smaller than 3.5% of frame width
+            alpha = 0.14      # Smooth cinematic EMA glide when speaker actually leans
+            pt_idx = 0
+            for local_i in range(shot_len):
+                abs_rel = s_start + local_i
+                while pt_idx + 1 < len(raw_pts) and raw_pts[pt_idx + 1][0] <= abs_rel:
+                    pt_idx += 1
+                if raw_pts:
+                    tx, ty = raw_pts[pt_idx][1], raw_pts[pt_idx][2]
+                    if abs(tx - ema_x) > deadband:
+                        ema_x = ema_x + alpha * (tx - ema_x)
+                    if abs(ty - ema_y) > deadband:
+                        ema_y = ema_y + alpha * (ty - ema_y)
+                track.append(
+                    FrameCrop(
+                        center_x=float(np.clip(ema_x, 0.08, 0.92)),
+                        center_y=float(np.clip(ema_y, 0.25, 0.58)),
+                        is_cut=(local_i == 0 and shot_idx > 0),
+                        mode="single",
+                    )
+                )
+            last_locked = (ema_x, ema_y)
+
+        if on_progress:
+            on_progress(100.0, "Face & lip tracking complete")
         cap.release()
         self.close()
         return track, fps, width, height
 
 
 def evaluate_zoom_factor(t_sec: float, zoom_cues: list[dict[str, Any]]) -> float:
-    """Compute subtle, face-safe zoom multiplier (capped at 1.09x so faces are never trimmed)."""
+    """Compute smooth dynamic punch-in zoom multiplier (1.0x -> 1.12x) without clipping faces."""
     factor = 1.0
     for cue in zoom_cues or []:
         at = float(cue.get("at_sec", 0.0))
         dur = max(0.4, float(cue.get("duration_sec", 2.0)))
-        # Keep zoom gentle (max 1.09x) so close-up podcast faces are never clipped
-        scale = float(np.clip(float(cue.get("scale", 1.07)), 1.02, 1.09))
+        scale = float(np.clip(float(cue.get("scale", 1.10)), 1.02, 1.12))
         style = str(cue.get("style", "punch_in")).lower()
 
         if at <= t_sec <= (at + dur):
             progress = (t_sec - at) / dur
-            # Smoothstep helper for zero harsh jerks
             if style == "zoom_out":
-                # Starts punched in, smoothly zooms out to 1.0
                 eased = progress * progress * (3.0 - 2.0 * progress)
                 cue_scale = scale - (scale - 1.0) * eased
             elif style == "slow_push":
@@ -368,7 +641,6 @@ def evaluate_zoom_factor(t_sec: float, zoom_cues: list[dict[str, Any]]) -> float
             elif style == "reset":
                 cue_scale = scale - (scale - 1.0) * progress
             else:
-                # punch_in: crisp smooth ease-in (first 18%), hold, smooth ease-out (last 28%)
                 if progress < 0.18:
                     p = progress / 0.18
                     eased = p * p * (3.0 - 2.0 * p)

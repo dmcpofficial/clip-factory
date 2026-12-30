@@ -2,8 +2,8 @@
 {% block content %}
 <div class="flex flex-wrap items-center justify-between gap-4 mb-6">
   <div>
-    <h1 class="text-2xl font-bold text-white">Content Rewards Campaigns</h1>
-    <p class="text-sm text-slate-400">
+    <h1 class="text-xl font-bold text-[#FAFAFA] tracking-tight">Content Rewards Campaigns</h1>
+    <p class="text-sm text-[#A1A1AA]">
       YouTube Shorts &amp; TikTok Pipeline &bull; Filter: RPM &ge; ${{ settings.min_rpm_usd }} &bull; Remaining &ge; ${{ settings.min_budget_remaining_usd }} ({{ settings.min_budget_remaining_pct }}%)
     </p>
   </div>
@@ -29,53 +29,53 @@
 <!-- KPI Strip + Configurable My Account Profile -->
 <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 mb-5">
   <div class="lg:col-span-5 grid grid-cols-4 gap-2">
-    <a href="/review" class="rounded-xl border border-slate-800 bg-slate-900/80 hover:border-indigo-500/60 p-2.5 text-center transition">
-      <div class="text-[10px] uppercase tracking-wider text-slate-400">Ready</div>
+    <a href="/review" class="rounded-xl border border-[#27272A] bg-[#111113] hover:border-indigo-500/60 p-2.5 text-center transition">
+      <div class="text-[10px] uppercase tracking-wider text-[#A1A1AA]">Ready</div>
       <div class="text-lg font-extrabold text-white">{{ kpis.ready if kpis is defined else 0 }}</div>
     </a>
-    <a href="/review?view=uploaded" class="rounded-xl border border-slate-800 bg-slate-900/80 hover:border-emerald-500/60 p-2.5 text-center transition">
-      <div class="text-[10px] uppercase tracking-wider text-slate-400">Up Today</div>
+    <a href="/review?view=uploaded" class="rounded-xl border border-[#27272A] bg-[#111113] hover:border-emerald-500/60 p-2.5 text-center transition">
+      <div class="text-[10px] uppercase tracking-wider text-[#A1A1AA]">Up Today</div>
       <div class="text-lg font-extrabold text-emerald-400">{{ kpis.uploaded_today if kpis is defined else 0 }}</div>
     </a>
     <a href="/review?view=uploaded" class="rounded-xl border border-amber-700/50 bg-amber-950/25 hover:border-amber-500 p-2.5 text-center transition">
       <div class="text-[10px] uppercase tracking-wider text-amber-300">To Submit</div>
       <div class="text-lg font-extrabold text-amber-300">{{ kpis.pending_submit if kpis is defined else 0 }}</div>
     </a>
-    <a href="/review?view=uploaded" class="rounded-xl border border-slate-800 bg-slate-900/80 hover:border-sky-500/60 p-2.5 text-center transition">
-      <div class="text-[10px] uppercase tracking-wider text-slate-400">Submitted</div>
+    <a href="/review?view=uploaded" class="rounded-xl border border-[#27272A] bg-[#111113] hover:border-sky-500/60 p-2.5 text-center transition">
+      <div class="text-[10px] uppercase tracking-wider text-[#A1A1AA]">Submitted</div>
       <div class="text-lg font-extrabold text-sky-400">{{ kpis.submitted if kpis is defined else 0 }}</div>
     </a>
   </div>
   {% set ap = account_profile if account_profile is defined else {'max_followers': 99, 'account_age_days': 7, 'existing_posts': 3, 'allow_dedicated_fan_page': false} %}
-  <details class="lg:col-span-7 rounded-xl border border-slate-800 bg-slate-900/80 px-4 py-2.5">
+  <details class="lg:col-span-7 rounded-xl border border-[#27272A] bg-[#111113] px-4 py-2.5">
     <summary class="cursor-pointer flex flex-wrap items-center justify-between gap-2 text-xs select-none">
-      <span class="font-bold text-slate-200">
-        &#128100; My Account Profile <span class="text-slate-400 font-normal">(used for CAN / CANNOT filter):</span>
+      <span class="font-bold text-[#E4E4E7]">
+        &#128100; My Account Profile <span class="text-[#A1A1AA] font-normal">(used for CAN / CANNOT filter):</span>
       </span>
       <span class="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
-        <span class="px-2 py-0.5 rounded bg-slate-800 text-indigo-300">&le;{{ ap.max_followers }} followers</span>
-        <span class="px-2 py-0.5 rounded bg-slate-800 text-slate-200">{{ ap.account_age_days }}d old</span>
+        <span class="px-2 py-0.5 rounded bg-[#18181B] text-indigo-300">&le;{{ ap.max_followers }} followers</span>
+        <span class="px-2 py-0.5 rounded bg-[#18181B] text-[#E4E4E7]">{{ ap.account_age_days }}d old</span>
         <span class="px-2 py-0.5 rounded {{ 'bg-emerald-950 text-emerald-300' if ap.allow_dedicated_fan_page else 'bg-rose-950 text-rose-300' }}">
           {{ 'Has Fan Pages' if ap.allow_dedicated_fan_page else 'General Pages Only' }}
         </span>
         <span class="text-indigo-400 underline ml-1">Edit</span>
       </span>
     </summary>
-    <form action="/api/account-profile" method="post" class="mt-3 pt-3 border-t border-slate-800 grid grid-cols-2 sm:grid-cols-5 gap-2.5 items-end text-xs">
+    <form action="/api/account-profile" method="post" class="mt-3 pt-3 border-t border-[#27272A] grid grid-cols-2 sm:grid-cols-5 gap-2.5 items-end text-xs">
       <div>
-        <label class="block text-[10px] text-slate-400 mb-1">Max Followers</label>
+        <label class="block text-[10px] text-[#A1A1AA] mb-1">Max Followers</label>
         <input name="max_followers" type="number" min="0" value="{{ ap.max_followers }}" class="cf-input !py-1.5 !text-xs" />
       </div>
       <div>
-        <label class="block text-[10px] text-slate-400 mb-1">Account Age (days)</label>
+        <label class="block text-[10px] text-[#A1A1AA] mb-1">Account Age (days)</label>
         <input name="account_age_days" type="number" min="0" value="{{ ap.account_age_days }}" class="cf-input !py-1.5 !text-xs" />
       </div>
       <div>
-        <label class="block text-[10px] text-slate-400 mb-1">Prior Posts</label>
+        <label class="block text-[10px] text-[#A1A1AA] mb-1">Prior Posts</label>
         <input name="existing_posts" type="number" min="0" value="{{ ap.existing_posts }}" class="cf-input !py-1.5 !text-xs" />
       </div>
-      <label class="flex items-center gap-1.5 text-[11px] text-slate-200 pb-2 cursor-pointer">
-        <input type="checkbox" name="allow_dedicated_fan_page" value="1" {{ 'checked' if ap.allow_dedicated_fan_page else '' }} class="rounded bg-slate-950 border-slate-700" />
+      <label class="flex items-center gap-1.5 text-[11px] text-[#E4E4E7] pb-2 cursor-pointer">
+        <input type="checkbox" name="allow_dedicated_fan_page" value="1" {{ 'checked' if ap.allow_dedicated_fan_page else '' }} class="rounded bg-[#09090B] border-[#27272A]" />
         Have Fan Pages
       </label>
       <button type="submit" class="cf-btn cf-btn-sm cf-btn-primary w-full">Save Profile</button>
@@ -84,12 +84,12 @@
 </div>
 
 <!-- 1-URL Smart Campaign Analyzer -->
-<div class="cf-card mb-6 rounded-2xl !border-indigo-500/35 p-5">
+<div class="cf-card mb-6 rounded-xl !border-[#27272A] p-5">
   <div class="flex items-center justify-between gap-2 mb-2">
     <h2 class="text-base font-bold text-white">1-URL Smart Campaign Analyzer</h2>
     <span class="text-xs text-indigo-300 font-medium">Auto-Scrape &bull; Google Doc Fetch &bull; Gemini Dual Audit</span>
   </div>
-  <p class="text-xs text-slate-400 mb-3">
+  <p class="text-xs text-[#A1A1AA] mb-3">
     Paste any Content Rewards campaign link. Clip Factory opens it with your saved CR session, extracts payout/budget/footage/rules, checks profitability, and verifies our video editor can execute every requirement before queueing.
   </p>
   <form id="analyze-form" action="/api/campaigns/analyze" method="post" class="flex flex-col sm:flex-row gap-2.5">
@@ -138,13 +138,13 @@
 {% set can_do = pending_analysis.editor_can_do %}
 {% set ready_to_proceed = pending_analysis.conditions_passed and (can_do in ['YES', 'PARTIAL']) %}
 
-<div class="mb-6 rounded-2xl border-2 {{ 'border-emerald-500/60' if ready_to_proceed and can_do == 'YES' else 'border-amber-500/60' if ready_to_proceed else 'border-rose-600/70' }} bg-slate-900 p-6 shadow-xl">
-  <div class="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-800">
+<div class="mb-6 rounded-xl border-2 {{ 'border-emerald-500/60' if ready_to_proceed and can_do == 'YES' else 'border-amber-500/60' if ready_to_proceed else 'border-rose-600/70' }} bg-[#111113] p-6 shadow-xl">
+  <div class="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-[#27272A]">
     <div>
       <div class="text-xs uppercase tracking-wider text-indigo-400 font-bold mb-1">Dual Audit Preview &bull; Not Saved Yet</div>
       <h2 class="text-xl font-extrabold text-white">{{ afd.name }}</h2>
-      <p class="text-xs text-slate-400 mt-1">
-        {% if afd.creator_name %}Creator: <strong class="text-slate-200">{{ afd.creator_name }}</strong> &bull; {% endif %}
+      <p class="text-xs text-[#A1A1AA] mt-1">
+        {% if afd.creator_name %}Creator: <strong class="text-[#E4E4E7]">{{ afd.creator_name }}</strong> &bull; {% endif %}
         <a href="{{ afd.platform_url }}" target="_blank" class="text-indigo-400 hover:underline">{{ afd.platform_url }}</a>
       </p>
     </div>
@@ -184,9 +184,9 @@
   {% set tt_min = tt_info.get('min_payout_usd') or 0 %}
   {% set active_rpm = yt_rpm if (has_yt and yt_rpm) else (tt_rpm if (has_tt and tt_rpm) else afd.rpm_usd) %}
   {% set active_min = yt_min if (has_yt and yt_min) else (tt_min if (has_tt and tt_min) else 0) %}
-  <div class="my-4 rounded-xl bg-slate-950/90 border {{ 'border-emerald-700/60' if has_supported else 'border-rose-700/70' }} px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+  <div class="my-4 rounded-xl bg-[#09090B] border {{ 'border-emerald-700/60' if has_supported else 'border-rose-700/70' }} px-4 py-3 flex flex-wrap items-center justify-between gap-3">
     <div class="flex flex-wrap items-center gap-2">
-      <span class="text-xs font-bold uppercase tracking-wide text-slate-400 mr-1">Allowed Platforms:</span>
+      <span class="text-xs font-bold uppercase tracking-wide text-[#A1A1AA] mr-1">Allowed Platforms:</span>
       {% if has_yt %}
         <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-950 border border-emerald-500 text-emerald-300">
           &#10003; YouTube
@@ -207,7 +207,7 @@
         <span class="px-2.5 py-1 rounded-full text-xs font-semibold border
           {{ 'bg-fuchsia-950/70 border-fuchsia-700 text-fuchsia-300' if plat == 'Instagram'
              else 'bg-blue-950/70 border-blue-700 text-blue-300' if plat == 'Facebook'
-             else 'bg-slate-800 border-slate-600 text-slate-200' }}">
+             else 'bg-[#18181B] border-slate-600 text-[#E4E4E7]' }}">
           {{ plat }}
         </span>
         {% endif %}
@@ -229,25 +229,25 @@
 
   <!-- Auto-filled Key Metrics -->
   <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 my-4">
-    <div class="rounded-lg bg-slate-950 border border-slate-800 p-3">
-      <div class="text-[11px] text-slate-400">{{ 'YouTube RPM ($/1k)' if has_yt else ('TikTok RPM ($/1k)' if has_tt else 'Campaign RPM ($/1k)') }}</div>
-      <div class="text-lg font-bold {{ 'text-emerald-400' if has_supported else 'text-slate-300' }}">${{ '%.2f'|format(active_rpm or 0) }}</div>
+    <div class="rounded-lg bg-[#09090B] border border-[#27272A] p-3">
+      <div class="text-[11px] text-[#A1A1AA]">{{ 'YouTube RPM ($/1k)' if has_yt else ('TikTok RPM ($/1k)' if has_tt else 'Campaign RPM ($/1k)') }}</div>
+      <div class="text-lg font-bold {{ 'text-emerald-400' if has_supported else 'text-[#D4D4D8]' }}">${{ '%.2f'|format(active_rpm or 0) }}</div>
     </div>
-    <div class="rounded-lg bg-slate-950 border border-slate-800 p-3">
-      <div class="text-[11px] text-slate-400">Remaining Budget</div>
-      <div class="text-lg font-bold text-white">${{ '%.0f'|format(afd.remaining_budget_usd or 0) }} <span class="text-xs text-slate-400">({{ '%.0f'|format(afd.remaining_budget_pct or 0) }}%)</span></div>
+    <div class="rounded-lg bg-[#09090B] border border-[#27272A] p-3">
+      <div class="text-[11px] text-[#A1A1AA]">Remaining Budget</div>
+      <div class="text-lg font-bold text-white">${{ '%.0f'|format(afd.remaining_budget_usd or 0) }} <span class="text-xs text-[#A1A1AA]">({{ '%.0f'|format(afd.remaining_budget_pct or 0) }}%)</span></div>
     </div>
-    <div class="rounded-lg bg-slate-950 border border-slate-800 p-3">
-      <div class="text-[11px] text-slate-400">Total Budget</div>
-      <div class="text-lg font-bold text-slate-200">${{ '%.0f'|format(afd.total_budget_usd or 0) }}</div>
+    <div class="rounded-lg bg-[#09090B] border border-[#27272A] p-3">
+      <div class="text-[11px] text-[#A1A1AA]">Total Budget</div>
+      <div class="text-lg font-bold text-[#E4E4E7]">${{ '%.0f'|format(afd.total_budget_usd or 0) }}</div>
     </div>
-    <div class="rounded-lg bg-slate-950 border border-slate-800 p-3">
-      <div class="text-[11px] text-slate-400">Min Views</div>
-      <div class="text-lg font-bold text-slate-200">{{ afd.min_views_for_payout or 'None' }}</div>
+    <div class="rounded-lg bg-[#09090B] border border-[#27272A] p-3">
+      <div class="text-[11px] text-[#A1A1AA]">Min Views</div>
+      <div class="text-lg font-bold text-[#E4E4E7]">{{ afd.min_views_for_payout or 'None' }}</div>
     </div>
-    <div class="rounded-lg bg-slate-950 border border-slate-800 p-3">
-      <div class="text-[11px] text-slate-400">{{ 'YouTube Min Payout' if has_yt else ('TikTok Min Payout' if has_tt else 'Min Payout') }}</div>
-      <div class="text-lg font-bold text-slate-200">{{ ('$%.2f'|format(active_min)) if (has_supported and active_min and active_min > 0) else '—' }}</div>
+    <div class="rounded-lg bg-[#09090B] border border-[#27272A] p-3">
+      <div class="text-[11px] text-[#A1A1AA]">{{ 'YouTube Min Payout' if has_yt else ('TikTok Min Payout' if has_tt else 'Min Payout') }}</div>
+      <div class="text-lg font-bold text-[#E4E4E7]">{{ ('$%.2f'|format(active_min)) if (has_supported and active_min and active_min > 0) else '—' }}</div>
     </div>
   </div>
 
@@ -306,14 +306,14 @@
            else 'text-rose-300' }}">
         Grade {{ grade }} Reasoning
       </div>
-      <div class="text-[11px] text-slate-400">
+      <div class="text-[11px] text-[#A1A1AA]">
         <span class="text-emerald-300 font-semibold">A</span> High RPM &amp; clear assets &bull;
         <span class="text-sky-300 font-semibold">B</span> Passes all thresholds &bull;
         <span class="text-amber-300 font-semibold">C</span> Borderline &bull;
         <span class="text-rose-300 font-semibold">REJECT</span> Fails gate
       </div>
     </div>
-    <p class="text-sm text-slate-100 leading-relaxed">
+    <p class="text-sm text-[#FAFAFA] leading-relaxed">
       {% if pending_analysis.grade_reasoning %}
         {{ pending_analysis.grade_reasoning }}
       {% elif grade == 'A' %}
@@ -331,14 +331,14 @@
   <!-- Rule-by-Rule CAN / CHECK / CANNOT + WHY Matrix -->
   {% set r_verdicts = pending_analysis.rule_verdicts or [] %}
   {% if r_verdicts %}
-  <div class="my-4 rounded-xl border border-slate-800 bg-slate-950/85 overflow-hidden">
-    <div class="px-4 py-2.5 border-b border-slate-800 bg-slate-900/80 flex items-center justify-between gap-2">
+  <div class="my-4 rounded-xl border border-[#27272A] bg-[#09090B] overflow-hidden">
+    <div class="px-4 py-2.5 border-b border-[#27272A] bg-[#111113] flex items-center justify-between gap-2">
       <div class="text-xs font-extrabold uppercase tracking-wider text-indigo-300">
         Rule-by-Rule Verdict Matrix (CAN / CHECK / CANNOT &mdash; WHY)
       </div>
-      <div class="text-[11px] text-slate-400">{{ r_verdicts|length }} brief rules audited</div>
+      <div class="text-[11px] text-[#A1A1AA]">{{ r_verdicts|length }} brief rules audited</div>
     </div>
-    <div class="divide-y divide-slate-800/70 text-xs">
+    <div class="divide-y divide-[#27272A] text-xs">
       {% for rv in r_verdicts %}
       {% set st = (rv.status or 'CHECK')|upper %}
       <div class="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -350,11 +350,11 @@
             {% if st == 'CAN' %}&#10003; CAN{% elif st == 'CANNOT' %}&#10005; CANNOT{% else %}&#9888; CHECK{% endif %}
           </span>
           <div class="min-w-0">
-            <div class="font-semibold text-slate-100">
+            <div class="font-semibold text-[#FAFAFA]">
               {{ rv.rule }}
-              <span class="ml-1.5 text-[10px] uppercase text-slate-500 font-mono">[{{ rv.category }}]</span>
+              <span class="ml-1.5 text-[10px] uppercase text-[#71717A] font-mono">[{{ rv.category }}]</span>
             </div>
-            <div class="text-[11px] text-slate-400 mt-0.5">{{ rv.reason }}</div>
+            <div class="text-[11px] text-[#A1A1AA] mt-0.5">{{ rv.reason }}</div>
           </div>
         </div>
       </div>
@@ -366,11 +366,11 @@
   <!-- Dual Audit Breakdown -->
   <div class="grid grid-cols-1 md:grid-cols-2 gap-4 my-4">
     <!-- Condition Notes -->
-    <div class="rounded-xl bg-slate-950/80 border border-slate-800 p-4">
-      <div class="text-xs font-bold uppercase text-slate-300 mb-2">
+    <div class="rounded-xl bg-[#09090B] border border-[#27272A] p-4">
+      <div class="text-xs font-bold uppercase text-[#D4D4D8] mb-2">
         1. Condition Audit ({{ 'PASSED' if pending_analysis.conditions_passed else 'FAILED' }})
       </div>
-      <ul class="space-y-1.5 text-xs text-slate-300">
+      <ul class="space-y-1.5 text-xs text-[#D4D4D8]">
         {% for note in pending_analysis.condition_notes %}
         <li class="flex items-start gap-2">
           <span class="{{ 'text-emerald-400' if pending_analysis.conditions_passed else 'text-rose-400' }} font-bold">&bull;</span>
@@ -379,16 +379,16 @@
         {% endfor %}
       </ul>
       {% if afd.rules_doc_url %}
-      <div class="mt-3 pt-2 border-t border-slate-800 text-xs">
-        <span class="text-slate-400">Rules Link (Doc / Notion):</span>
+      <div class="mt-3 pt-2 border-t border-[#27272A] text-xs">
+        <span class="text-[#A1A1AA]">Rules Link (Doc / Notion):</span>
         <a href="{{ afd.rules_doc_url }}" target="_blank" class="text-indigo-400 hover:underline break-all">{{ afd.rules_doc_url }}</a>
       </div>
       {% endif %}
     </div>
 
     <!-- Editor Capability Check -->
-    <div class="rounded-xl bg-slate-950/80 border border-slate-800 p-4">
-      <div class="text-xs font-bold uppercase text-slate-300 mb-2">
+    <div class="rounded-xl bg-[#09090B] border border-[#27272A] p-4">
+      <div class="text-xs font-bold uppercase text-[#D4D4D8] mb-2">
         2. Video Editor Capability Check
       </div>
       {% if pending_analysis.matched_requirements %}
@@ -411,15 +411,15 @@
         {% endfor %}
       </ul>
       {% elif not pending_analysis.matched_requirements %}
-      <p class="text-xs text-slate-400">No special editing constraints detected.</p>
+      <p class="text-xs text-[#A1A1AA]">No special editing constraints detected.</p>
       {% endif %}
     </div>
   </div>
 
   <!-- Detected Source Footage & Sample Clips -->
   <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-5 text-xs">
-    <div class="rounded-xl bg-slate-950/80 border border-slate-800 p-4">
-      <div class="font-bold text-slate-200 mb-1.5">
+    <div class="rounded-xl bg-[#09090B] border border-[#27272A] p-4">
+      <div class="font-bold text-[#E4E4E7] mb-1.5">
         Detected Source Footage URLs ({{ afd.source_media_urls|length }})
       </div>
       {% if afd.source_media_urls %}
@@ -433,7 +433,7 @@
       {% endif %}
     </div>
 
-    <div class="rounded-xl bg-slate-950/80 border border-sky-800/50 p-4">
+    <div class="rounded-xl bg-[#09090B] border border-sky-800/50 p-4">
       <div class="flex items-center justify-between gap-2 mb-1.5">
         <span class="font-bold text-sky-300">Detected Sample / Reference Clips ({{ (afd.example_clip_urls or [])|length }})</span>
         {% if afd.example_clip_urls %}
@@ -447,11 +447,11 @@
         {% endfor %}
       </ul>
       {% else %}
-      <p class="text-slate-400">No example/sample clips detected. You can paste one anytime on the saved campaign card.</p>
+      <p class="text-[#A1A1AA]">No example/sample clips detected. You can paste one anytime on the saved campaign card.</p>
       {% endif %}
       {% if afd.rules_doc_url %}
-      <div class="mt-2.5 pt-2 border-t border-slate-800 text-[11px]">
-        <span class="text-slate-400 font-semibold">Rules Resource:</span>
+      <div class="mt-2.5 pt-2 border-t border-[#27272A] text-[11px]">
+        <span class="text-[#A1A1AA] font-semibold">Rules Resource:</span>
         <a href="{{ afd.rules_doc_url }}" target="_blank" class="text-indigo-300 hover:underline break-all ml-1">{{ afd.rules_doc_url }}</a>
       </div>
       {% endif %}
@@ -470,16 +470,16 @@
         &#127991; Logo / Watermark Detected
         {% if req_logo %}<span class="ml-1.5 px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-[10px] text-amber-200 uppercase">Required by Rules</span>{% endif %}
       </div>
-      <span class="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-[10px] font-semibold text-slate-300">
+      <span class="px-2 py-0.5 rounded bg-[#111113] border border-[#27272A] text-[10px] font-semibold text-[#D4D4D8]">
         Auto-Layer: {{ logo_pos.replace('_', ' ')|title }} Corner (Small)
       </span>
     </div>
     {% if logo_instr %}
-    <p class="text-slate-200 mb-2">{{ logo_instr }}</p>
+    <p class="text-[#E4E4E7] mb-2">{{ logo_instr }}</p>
     {% endif %}
     {% set doc_vis = (afd.edit_rules.doc_visual_notes if afd.edit_rules else '') %}
     {% if doc_vis %}
-    <div class="mb-2 rounded-lg bg-slate-950/70 border border-slate-800 px-3 py-2 text-[11px] text-sky-200">
+    <div class="mb-2 rounded-lg bg-[#09090B] border border-[#27272A] px-3 py-2 text-[11px] text-sky-200">
       <strong class="text-sky-300">Visual Style Learned from Doc Reference Images:</strong> {{ doc_vis }}
     </div>
     {% endif %}
@@ -495,8 +495,8 @@
     {% endif %}
     {% set pfp_urls = afd.profile_pic_urls or (afd.edit_rules.profile_pic_urls if afd.edit_rules else []) or [] %}
     {% if pfp_urls %}
-    <div class="mt-2 pt-2 border-t border-slate-800/80 text-[11px]">
-      <span class="text-slate-400 font-semibold">Fan Page Profile Pics (separate from video watermark):</span>
+    <div class="mt-2 pt-2 border-t border-[#27272A] text-[11px]">
+      <span class="text-[#A1A1AA] font-semibold">Fan Page Profile Pics (separate from video watermark):</span>
       {% for pu in pfp_urls %}
       <a href="{{ pu }}" target="_blank" class="text-indigo-300 hover:underline break-all ml-1">{{ pu }}</a>
       {% endfor %}
@@ -515,15 +515,15 @@
 
     <form action="/api/campaigns/analyze/{{ analysis_id }}/proceed" method="post" class="space-y-3">
       <div>
-        <label class="block text-xs text-slate-400 mb-1">Optional: Add extra YouTube / Google Drive footage URLs (1 per line)</label>
+        <label class="block text-xs text-[#A1A1AA] mb-1">Optional: Add extra YouTube / Google Drive footage URLs (1 per line)</label>
         <textarea name="extra_source_urls" rows="2" placeholder="https://www.youtube.com/watch?v=... or https://drive.google.com/..."
-                  class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white"></textarea>
+                  class="w-full rounded-lg bg-[#09090B] border border-[#27272A] px-3 py-2 text-xs text-white"></textarea>
       </div>
       <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
         <div class="text-sm font-bold text-white">Ready to proceed?</div>
         <div class="flex items-center gap-2.5">
           <button type="submit" form="cancel-analysis-form"
-                  class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-semibold text-slate-200">
+                  class="px-4 py-2.5 rounded-xl bg-[#18181B] hover:bg-[#27272A] text-sm font-semibold text-[#E4E4E7]">
             Cancel
           </button>
           <button type="submit"
@@ -546,15 +546,15 @@
           data-confirm-btn="Continue Anyway"
           data-confirm-tone="warn">
       <div>
-        <label class="block text-xs text-slate-400 mb-1">Optional: Add extra YouTube / Google Drive footage URLs (1 per line)</label>
+        <label class="block text-xs text-[#A1A1AA] mb-1">Optional: Add extra YouTube / Google Drive footage URLs (1 per line)</label>
         <textarea name="extra_source_urls" rows="2" placeholder="https://www.youtube.com/watch?v=... or https://drive.google.com/..."
-                  class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white"></textarea>
+                  class="w-full rounded-lg bg-[#09090B] border border-[#27272A] px-3 py-2 text-xs text-white"></textarea>
       </div>
       <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
         <div class="text-sm font-bold text-amber-200">Override warning and continue?</div>
         <div class="flex items-center gap-2.5">
           <button type="submit" form="cancel-analysis-form"
-                  class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-semibold text-slate-200">
+                  class="px-4 py-2.5 rounded-xl bg-[#18181B] hover:bg-[#27272A] text-sm font-semibold text-[#E4E4E7]">
             Cancel
           </button>
           <button type="submit"
@@ -582,52 +582,52 @@
 {% endif %}
 
 <!-- Collapsed Optional Fallback Manual Form -->
-<details class="mb-6 rounded-xl border border-slate-800 bg-slate-900/50 p-4">
-  <summary class="cursor-pointer font-medium text-slate-400 hover:text-slate-200 text-xs select-none">
+<details class="mb-6 rounded-xl border border-[#27272A] bg-[#111113] p-4">
+  <summary class="cursor-pointer font-medium text-[#A1A1AA] hover:text-[#E4E4E7] text-xs select-none">
     + Optional Fallback: Add Campaign &amp; Source Footage Manually
   </summary>
   <form action="/api/campaigns/create" method="post" class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
     <div>
-      <label class="block text-xs text-slate-400 mb-1">Campaign Name *</label>
+      <label class="block text-xs text-[#A1A1AA] mb-1">Campaign Name *</label>
       <input name="name" required placeholder="e.g. Founder Podcast S4 Clipping"
-             class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white" />
+             class="w-full rounded-lg bg-[#09090B] border border-[#27272A] px-3 py-2 text-sm text-white" />
     </div>
     <div>
-      <label class="block text-xs text-slate-400 mb-1">Creator / Brand</label>
+      <label class="block text-xs text-[#A1A1AA] mb-1">Creator / Brand</label>
       <input name="creator_name" placeholder="e.g. Alex Podcast"
-             class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white" />
+             class="w-full rounded-lg bg-[#09090B] border border-[#27272A] px-3 py-2 text-sm text-white" />
     </div>
     <div>
-      <label class="block text-xs text-slate-400 mb-1">Content Rewards Campaign URL</label>
+      <label class="block text-xs text-[#A1A1AA] mb-1">Content Rewards Campaign URL</label>
       <input name="platform_url" placeholder="https://contentrewards.com/c/campaigns/..."
-             class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white" />
+             class="w-full rounded-lg bg-[#09090B] border border-[#27272A] px-3 py-2 text-sm text-white" />
     </div>
     <div>
-      <label class="block text-xs text-slate-400 mb-1">Google Doc Rules URL (optional)</label>
+      <label class="block text-xs text-[#A1A1AA] mb-1">Google Doc Rules URL (optional)</label>
       <input name="rules_doc_url" placeholder="https://docs.google.com/document/d/..."
-             class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white" />
+             class="w-full rounded-lg bg-[#09090B] border border-[#27272A] px-3 py-2 text-sm text-white" />
     </div>
     <div class="grid grid-cols-3 gap-2">
       <div>
-        <label class="block text-xs text-slate-400 mb-1">RPM ($/1k)</label>
+        <label class="block text-xs text-[#A1A1AA] mb-1">RPM ($/1k)</label>
         <input name="rpm_usd" type="number" step="0.1" value="1.5"
-               class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white" />
+               class="w-full rounded-lg bg-[#09090B] border border-[#27272A] px-3 py-2 text-sm text-white" />
       </div>
       <div>
-        <label class="block text-xs text-slate-400 mb-1">Total Budget ($)</label>
+        <label class="block text-xs text-[#A1A1AA] mb-1">Total Budget ($)</label>
         <input name="total_budget_usd" type="number" step="10" value="3000"
-               class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white" />
+               class="w-full rounded-lg bg-[#09090B] border border-[#27272A] px-3 py-2 text-sm text-white" />
       </div>
       <div>
-        <label class="block text-xs text-slate-400 mb-1">Remaining ($)</label>
+        <label class="block text-xs text-[#A1A1AA] mb-1">Remaining ($)</label>
         <input name="remaining_budget_usd" type="number" step="10" value="2400"
-               class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white" />
+               class="w-full rounded-lg bg-[#09090B] border border-[#27272A] px-3 py-2 text-sm text-white" />
       </div>
     </div>
     <div>
-      <label class="block text-xs text-slate-400 mb-1">Source Video URLs (YouTube or Google Drive, 1 per line)</label>
+      <label class="block text-xs text-[#A1A1AA] mb-1">Source Video URLs (YouTube or Google Drive, 1 per line)</label>
       <textarea name="source_urls" rows="2" placeholder="https://www.youtube.com/watch?v=..."
-                class="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"></textarea>
+                class="w-full rounded-lg bg-[#09090B] border border-[#27272A] px-3 py-2 text-sm text-white"></textarea>
     </div>
     <div class="md:col-span-2 flex justify-end">
       <button type="submit" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold text-white">
@@ -641,7 +641,7 @@
 <div class="space-y-4">
   {% for c in campaigns %}
   {% set bud_pct = [([c.remaining_budget_pct|default(0)|float, 0]|max), 100]|min %}
-  <div class="cf-card rounded-2xl border border-slate-800 bg-slate-900/80 p-5 shadow-lg">
+  <div class="cf-card rounded-xl border border-[#27272A] bg-[#111113] p-5 shadow-lg">
     <div class="flex flex-wrap items-start justify-between gap-4">
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2">
@@ -649,11 +649,11 @@
           <span class="px-2 py-0.5 rounded text-xs font-semibold uppercase
             {{ 'bg-emerald-950 text-emerald-300 border border-emerald-700' if c.status == 'approved'
                else 'bg-rose-950 text-rose-300 border border-rose-700' if c.status in ('exhausted', 'rejected')
-               else 'bg-slate-800 text-slate-300 border border-slate-700' }}">
+               else 'bg-[#18181B] text-[#D4D4D8] border border-[#27272A]' }}">
             {{ c.status }}
           </span>
         </div>
-        <p class="text-xs text-slate-400 mt-1">
+        <p class="text-xs text-[#A1A1AA] mt-1">
           RPM: <strong class="text-emerald-400">${{ '%.2f'|format(c.rpm_usd) }}/1k</strong> &bull;
           Remaining: <strong class="text-white">${{ '%.0f'|format(c.remaining_budget_usd) }}</strong> ({{ '%.1f'|format(bud_pct) }}%)
           {% if c.platform_url %}
@@ -661,7 +661,7 @@
           {% endif %}
         </p>
         <div class="mt-2 max-w-xs">
-          <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+          <div class="w-full h-1.5 rounded-full bg-[#18181B] overflow-hidden">
             <div class="h-full rounded-full {{ 'bg-emerald-400' if bud_pct >= 35 else 'bg-amber-400' if bud_pct >= 15 else 'bg-rose-500' }}"
                  style="width: {{ bud_pct }}%"></div>
           </div>
@@ -673,7 +673,7 @@
         {% set c_yt_pay = (c.platform_payouts or {}).get('YouTube', {}) %}
         {% set c_tt_pay = (c.platform_payouts or {}).get('TikTok', {}) %}
         <div class="flex flex-wrap items-center gap-1.5 mt-2">
-          <span class="text-[11px] text-slate-500 font-semibold uppercase mr-0.5">Allowed Platforms:</span>
+          <span class="text-[11px] text-[#71717A] font-semibold uppercase mr-0.5">Allowed Platforms:</span>
           {% if c_has_yt %}
             <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-950 border border-emerald-600 text-emerald-300">
               &#10003; YouTube
@@ -694,7 +694,7 @@
             <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold border
               {{ 'bg-fuchsia-950/70 border-fuchsia-700 text-fuchsia-300' if plat == 'Instagram'
                  else 'bg-blue-950/70 border-blue-700 text-blue-300' if plat == 'Facebook'
-                 else 'bg-slate-800 border-slate-600 text-slate-200' }}">
+                 else 'bg-[#18181B] border-slate-600 text-[#E4E4E7]' }}">
               {{ plat }}
             </span>
             {% endif %}
@@ -753,10 +753,10 @@
       {% endfor %}
     </div>
     {% endif %}
-    <div class="mt-3 rounded-lg bg-slate-950/80 border border-slate-800 p-3 text-xs text-slate-300 space-y-1">
+    <div class="mt-3 rounded-lg bg-[#09090B] border border-[#27272A] p-3 text-xs text-[#D4D4D8] space-y-1">
       <div class="font-semibold text-indigo-300">Parsed Rules:</div>
       <div>{{ c.rules.get('campaign_summary', 'Rules loaded') }}</div>
-      <div class="flex flex-wrap gap-3 text-slate-400 pt-1">
+      <div class="flex flex-wrap gap-3 text-[#A1A1AA] pt-1">
         <span>Length: {{ c.rules.get('min_clip_seconds', 15) }}–{{ c.rules.get('max_clip_seconds', 58) }}s</span>
         <span>Submit Window: {{ (c.rules.get('submission_window_minutes') or settings.cr_submit_deadline_minutes) }}m</span>
         {% if c.rules.get('required_hashtags') %}
@@ -764,7 +764,7 @@
         {% endif %}
       </div>
       {% if c.rules.get('requires_logo_or_watermark') or c.rules.get('brand_asset_urls') or (c.brand_assets and c.brand_assets.get('logo_path')) %}
-      <div class="mt-2 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
+      <div class="mt-2 pt-2 border-t border-[#27272A] flex flex-wrap items-center justify-between gap-3">
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-1.5">
             <span class="text-amber-300 font-semibold">&#127991; Logo / Watermark:</span>
@@ -779,32 +779,32 @@
             {% endif %}
           </div>
           {% if c.rules.get('logo_instructions') %}
-          <div class="text-[11px] text-slate-300 mt-0.5">{{ c.rules.get('logo_instructions') }}</div>
+          <div class="text-[11px] text-[#D4D4D8] mt-0.5">{{ c.rules.get('logo_instructions') }}</div>
           {% endif %}
         </div>
         {% if c.brand_assets and c.brand_assets.get('logo_path') %}
         <img src="/media/brand-logo/{{ c.id }}" alt="Campaign Logo"
-             class="h-10 max-w-[90px] object-contain rounded bg-slate-900/90 border border-slate-700 p-1 shrink-0" />
+             class="h-10 max-w-[90px] object-contain rounded bg-[#111113] border border-[#27272A] p-1 shrink-0" />
         {% endif %}
       </div>
       {% endif %}
       {% set ss = c.rules.get('sample_style') %}
       {% if ss %}
-      <div class="mt-2 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
+      <div class="mt-2 pt-2 border-t border-[#27272A] flex flex-wrap items-center justify-between gap-3">
         <div class="min-w-0 flex-1">
           <span class="text-sky-300 font-semibold">Sample Style Blueprint (2 OCR + 1 Vision):</span>
-          <span class="text-slate-200 ml-1">{{ ss.get('style_summary') or ss.get('pacing_notes') }}</span>
-          <div class="text-[11px] text-slate-400 mt-0.5">
-            Layout: <code class="text-slate-200">{{ ss.get('layout_style') }}</code> &bull;
-            Captions: <code class="text-slate-200">{{ ss.get('caption_style') }} ({{ ss.get('caption_position') }}, {{ ss.get('caption_color_hex') }})</code> &bull;
-            Zoom: <code class="text-slate-200">{{ ss.get('zoom_intensity') }}</code>
+          <span class="text-[#E4E4E7] ml-1">{{ ss.get('style_summary') or ss.get('pacing_notes') }}</span>
+          <div class="text-[11px] text-[#A1A1AA] mt-0.5">
+            Layout: <code class="text-[#E4E4E7]">{{ ss.get('layout_style') }}</code> &bull;
+            Captions: <code class="text-[#E4E4E7]">{{ ss.get('caption_style') }} ({{ ss.get('caption_position') }}, {{ ss.get('caption_color_hex') }})</code> &bull;
+            Zoom: <code class="text-[#E4E4E7]">{{ ss.get('zoom_intensity') }}</code>
           </div>
         </div>
         {% if ss.get('screenshot_files') %}
         <div class="flex items-center gap-1.5 shrink-0">
           {% for fname in ss.get('screenshot_files')[:3] %}
           <img src="/media/sample/{{ c.id }}/{{ fname }}" alt="Sample frame"
-               class="h-14 w-9 object-cover rounded border border-slate-700" />
+               class="h-14 w-9 object-cover rounded border border-[#27272A]" />
           {% endfor %}
         </div>
         {% endif %}
@@ -817,14 +817,14 @@
     <div class="mt-3 grid grid-cols-1 lg:grid-cols-2 gap-2">
       <form action="/api/campaigns/{{ c.id }}/analyze-sample" method="post" class="flex gap-2">
         <input name="sample_url" required placeholder="Paste sample/example clip URL (3 SS: 2 OCR + 1 Gemini)..."
-               class="flex-1 rounded-lg bg-slate-950 border border-slate-800 focus:border-sky-500 focus:outline-none px-3 py-2 text-xs text-white placeholder-slate-500" />
+               class="flex-1 rounded-lg bg-[#09090B] border border-[#27272A] focus:border-sky-500 focus:outline-none px-3 py-2 text-xs text-white placeholder-slate-500" />
         <button type="submit" class="px-3 py-2 rounded-lg bg-sky-600/25 hover:bg-sky-600/45 border border-sky-500/50 text-xs font-semibold text-sky-200 whitespace-nowrap transition">
           Learn Sample
         </button>
       </form>
       <form action="/api/campaigns/{{ c.id }}/add-brand-asset" method="post" class="flex gap-2">
         <input name="brand_asset_url" required placeholder="Paste Logo / Watermark / Brand Assets URL (Drive/Dropbox/PNG)..."
-               class="flex-1 rounded-lg bg-slate-950 border border-slate-800 focus:border-amber-500 focus:outline-none px-3 py-2 text-xs text-white placeholder-slate-500" />
+               class="flex-1 rounded-lg bg-[#09090B] border border-[#27272A] focus:border-amber-500 focus:outline-none px-3 py-2 text-xs text-white placeholder-slate-500" />
         <button type="submit" class="px-3 py-2 rounded-lg bg-amber-600/25 hover:bg-amber-600/45 border border-amber-500/50 text-xs font-semibold text-amber-200 whitespace-nowrap transition">
           + Add Logo
         </button>
@@ -832,10 +832,10 @@
     </div>
 
     <!-- Add Source Video + Source List -->
-    <div class="mt-4 pt-3 border-t border-slate-800">
+    <div class="mt-4 pt-3 border-t border-[#27272A]">
       <form action="/api/campaigns/{{ c.id }}/add-source" method="post" class="flex gap-2.5 mb-3">
         <input name="source_url" required placeholder="Add YouTube or Google Drive source video URL..."
-               class="flex-1 rounded-lg bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:outline-none px-3.5 py-2.5 text-sm text-white" />
+               class="flex-1 rounded-lg bg-[#09090B] border border-[#27272A] focus:border-indigo-500 focus:outline-none px-3.5 py-2.5 text-sm text-white" />
         <button type="submit" class="px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-semibold text-white whitespace-nowrap transition">
           + Queue Video
         </button>
@@ -844,10 +844,10 @@
       <div class="space-y-2">
         {% for sv in c.source_videos %}
         {% set is_active_sv = (render_status.active_source_id == sv.id) and (not render_status.paused) %}
-        <div class="text-xs bg-slate-950/60 px-3.5 py-2.5 rounded-lg border border-slate-800/80" data-source-id="{{ sv.id }}">
+        <div class="text-xs bg-[#09090B] px-3.5 py-2.5 rounded-lg border border-[#27272A]" data-source-id="{{ sv.id }}">
           <div class="flex flex-wrap items-center justify-between gap-2.5">
             <div class="min-w-0 flex-1">
-              <div class="truncate text-sm text-slate-200 font-medium">#{{ sv.id }} {{ sv.title or sv.source_url }}</div>
+              <div class="truncate text-sm text-[#E4E4E7] font-medium">#{{ sv.id }} {{ sv.title or sv.source_url }}</div>
               {% if sv.status == 'failed' and sv.error_message %}
               <div class="text-[11px] text-rose-400 truncate mt-0.5" title="{{ sv.error_message }}">{{ sv.error_message[:140] }}</div>
               {% endif %}
@@ -857,11 +857,11 @@
                 {{ 'bg-rose-950 border border-rose-700 text-rose-300' if sv.status == 'failed'
                    else 'bg-emerald-950 border border-emerald-700 text-emerald-300' if sv.status == 'planned'
                    else 'bg-indigo-950 border border-indigo-700 text-indigo-300' if is_active_sv
-                   else 'bg-slate-800 text-slate-300' }}">
+                   else 'bg-[#18181B] text-[#D4D4D8]' }}">
                 {{ sv.status }}{% if is_active_sv %} {{ '%.0f'|format(render_status.progress_pct or 0) }}%{% endif %}
               </span>
               {% if sv.local_path %}
-              <span class="cf-video-size px-2 py-0.5 rounded bg-slate-800/90 border border-slate-700 text-[11px] font-mono text-slate-300 whitespace-nowrap {{ '' if (sv.file_size_mb is defined and sv.file_size_mb) else 'hidden' }}"
+              <span class="cf-video-size px-2 py-0.5 rounded bg-[#18181B] border border-[#27272A] text-[11px] font-mono text-[#D4D4D8] whitespace-nowrap {{ '' if (sv.file_size_mb is defined and sv.file_size_mb) else 'hidden' }}"
                     data-size-url="/media/source/{{ sv.id }}">{% if sv.file_size_mb is defined and sv.file_size_mb %}{{ '%.1f'|format(sv.file_size_mb) }} MB{% endif %}</span>
               <button type="button"
                       class="raw-play-btn px-3 py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/45 border border-emerald-500/50 text-xs font-semibold text-emerald-200 whitespace-nowrap transition"
@@ -890,11 +890,11 @@
             </div>
           </div>
           <div id="src-prog-wrap-{{ sv.id }}" class="mt-2 {{ '' if is_active_sv else 'hidden' }}">
-            <div class="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+            <div class="flex items-center justify-between text-[11px] text-[#A1A1AA] mb-1">
               <span id="src-prog-detail-{{ sv.id }}">{{ render_status.progress_detail if is_active_sv else '' }}</span>
               <span id="src-prog-pct-{{ sv.id }}" class="font-mono text-indigo-300 font-semibold">{{ '%.1f'|format(render_status.progress_pct or 0) }}%</span>
             </div>
-            <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+            <div class="w-full h-1.5 rounded-full bg-[#18181B] overflow-hidden">
               <div id="src-prog-bar-{{ sv.id }}" class="h-full rounded-full bg-gradient-to-r from-indigo-500 via-sky-400 to-emerald-400 transition-all duration-500"
                    style="width: {{ render_status.progress_pct if is_active_sv else 0 }}%"></div>
             </div>
@@ -906,7 +906,7 @@
     </div>
   </div>
   {% else %}
-  <div class="rounded-xl border border-dashed border-slate-700 p-10 text-center text-slate-400">
+  <div class="rounded-xl border border-dashed border-[#27272A] p-10 text-center text-[#A1A1AA]">
     No saved campaigns yet. Paste a Content Rewards URL into the <strong>1-URL Smart Campaign Analyzer</strong> above to audit and queue it.
   </div>
   {% endfor %}
@@ -914,11 +914,11 @@
 
 <!-- Raw Video Player Modal -->
 <div id="raw-player-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-  <div class="w-full max-w-4xl rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl overflow-hidden">
-    <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-slate-800">
+  <div class="w-full max-w-4xl rounded-xl border border-[#27272A] bg-[#111113] shadow-2xl overflow-hidden">
+    <div class="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-[#27272A]">
       <div id="raw-player-title" class="text-sm font-bold text-white truncate">Raw Video</div>
       <button type="button" onclick="closeRawPlayer()"
-              class="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition">
+              class="px-3.5 py-1.5 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-xs font-semibold text-[#E4E4E7] transition">
         Close (Esc)
       </button>
     </div>
