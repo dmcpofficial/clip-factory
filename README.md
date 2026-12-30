@@ -6,6 +6,7 @@
 
 [![CI](https://github.com/dmcpofficial/clip-factory/actions/workflows/ci.yml/badge.svg)](https://github.com/dmcpofficial/clip-factory/actions/workflows/ci.yml)
 ![Release](https://img.shields.io/badge/Release-v2.0.0_Studio-6366F1?style=flat-square)
+[![Author](https://img.shields.io/badge/Created_by-Chamod_Pasindu_(@dmcpofficial)-18181B?style=flat-square&logo=github&logoColor=white)](https://github.com/dmcpofficial)
 ![License](https://img.shields.io/badge/License-MIT-10B981?style=flat-square)
 ![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Studio_UI-009688?style=flat-square&logo=fastapi&logoColor=white)
@@ -382,10 +383,27 @@ clip-factory/
 
 ---
 
+## Author & Credits
+
+**Clip Factory Studio** is conceived, architected, and maintained by **Chamod Pasindu** ([`@dmcpofficial`](https://github.com/dmcpofficial)).
+
+| Role | Contributor | Links |
+|---|---|---|
+| **Creator & Lead Maintainer** | **Chamod Pasindu** | [![GitHub](https://img.shields.io/badge/GitHub-@dmcpofficial-18181B?style=flat-square&logo=github&logoColor=white)](https://github.com/dmcpofficial) |
+
+### Powered By Open-Source & AI Technologies
+- **Transcription:** [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (CUDA)
+- **AI Planning & Proofreading:** Google Gemini (`google-genai`)
+- **Face Tracking & Active Speaker Lip-Sync:** OpenCV YuNet & Google MediaPipe Face Mesh
+- **GPU Rendering & Mastering:** FFmpeg (`h264_nvenc`)
+- **Studio UI & Automation:** FastAPI, Tailwind CSS, SQLite (WAL), and Playwright
+
+---
+
 ## License
 
-Released under the [MIT License](LICENSE). See [SECURITY.md](SECURITY.md) for local-first privacy details and [CONTRIBUTING.md](CONTRIBUTING.md) to contribute.
+Released under the [MIT License](LICENSE) &copy; 2026 **Chamod Pasindu (`@dmcpofficial`)**. See [SECURITY.md](SECURITY.md) for local-first privacy details and [CONTRIBUTING.md](CONTRIBUTING.md) to contribute.
 
 <div align="center">
-Built for fast, local-first short-form content automation.
+Designed &amp; built with care by <a href="https://github.com/dmcpofficial"><strong>Chamod Pasindu (@dmcpofficial)</strong></a> &bull; Local-first short-form content automation.
 </div>

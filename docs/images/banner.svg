@@ -60,7 +60,8 @@
   </g>
 
   <!-- Subtle Footer Tagline -->
-  <text x="64" y="264" fill="#71717A" font-family="JetBrains Mono, Consolas, monospace" font-size="12">YOUTUBE SHORTS  •  TIKTOK  •  CUDA FASTER-WHISPER  •  GOOGLE GEMINI  •  ISOLATED PLAYWRIGHT PROFILES</text>
+  <text x="64" y="256" fill="#71717A" font-family="JetBrains Mono, Consolas, monospace" font-size="12">YOUTUBE SHORTS  •  TIKTOK  •  CUDA FASTER-WHISPER  •  GOOGLE GEMINI  •  ISOLATED PLAYWRIGHT PROFILES</text>
+  <text x="64" y="280" fill="#A1A1AA" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="12" font-weight="500">Created by Chamod Pasindu (@dmcpofficial)</text>
 
   <!-- Right Mini Studio Preview Card -->
   <g transform="translate(925, 60)">
