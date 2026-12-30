@@ -135,6 +135,7 @@
             &middot; {{ s_cues|length }} SFX
             &middot; {{ b_cues|length }} B-roll
             {% if p_cues %}&middot; {{ p_cues|length }} popup{{ '' if p_cues|length == 1 else 's' }}{% endif %}
+            {% if clip.depth_beats_applied > 0 %}&middot; <span class="text-[#C7D2FE] font-semibold">Depth Text: {{ clip.depth_beats_applied }}</span>{% endif %}
           </span>
           {% if perms.get('allow_background_music', True) == False or perms.get('allow_zoom_sfx', True) == False or perms.get('allow_broll_overlays', True) == False %}
             <span class="text-[10px] font-semibold text-rose-400">&bull; Restricted rules active</span>
@@ -367,36 +368,50 @@
             </div>
           </div>
 
-          <!-- B. Re-render with Different Preset / Mood / Mode -->
+          <!-- B. Re-render with Different Preset / Mood / Mode & Depth Layer -->
           <div class="pt-3 border-t border-[#27272A]">
             <div class="text-[10px] font-semibold uppercase tracking-wider text-[#71717A] mb-2">Re-render with Different Preset / Mood / Mode</div>
-            <form action="/api/clips/{{ clip.id }}/rerender" method="post" class="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+            <form action="/api/clips/{{ clip.id }}/rerender" method="post" class="space-y-2">
               <input type="hidden" name="return_view" value="{{ current_view }}" />
-              <div>
-                <label class="block text-[10px] text-[#A1A1AA] mb-1">Preset</label>
-                <select name="preset" class="cf-input !py-1.5 !px-2 !text-[11px]">
-                  {% for pr in preset_choices %}
-                  <option value="{{ pr.key }}" {{ 'selected' if (clip.resolved_preset_eff or 'podcast') == pr.key else '' }}>{{ pr.short_label }}</option>
-                  {% endfor %}
-                </select>
+              <div class="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+                <div>
+                  <label class="block text-[10px] text-[#A1A1AA] mb-1">Preset</label>
+                  <select name="preset" class="cf-input !py-1.5 !px-2 !text-[11px]">
+                    {% for pr in preset_choices %}
+                    <option value="{{ pr.key }}" {{ 'selected' if (clip.resolved_preset_eff or 'podcast') == pr.key else '' }}>{{ pr.short_label }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[10px] text-[#A1A1AA] mb-1">Mood</label>
+                  <select name="mood" class="cf-input !py-1.5 !px-2 !text-[11px]">
+                    {% for mo in mood_choices %}
+                    <option value="{{ mo.key }}" {{ 'selected' if (clip.resolved_mood_eff or 'dark') == mo.key else '' }}>{{ mo.short_label }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[10px] text-[#A1A1AA] mb-1">Mode</label>
+                  <select name="mode" class="cf-input !py-1.5 !px-2 !text-[11px]">
+                    {% for md in mode_choices %}
+                    <option value="{{ md.key }}" {{ 'selected' if (clip.resolved_mode_eff or 'viral') == md.key else '' }}>{{ md.short_label }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+                <button type="submit" class="cf-btn cf-btn-sm cf-btn-indigo-soft w-full">Re-render GPU</button>
               </div>
-              <div>
-                <label class="block text-[10px] text-[#A1A1AA] mb-1">Mood</label>
-                <select name="mood" class="cf-input !py-1.5 !px-2 !text-[11px]">
-                  {% for mo in mood_choices %}
-                  <option value="{{ mo.key }}" {{ 'selected' if (clip.resolved_mood_eff or 'dark') == mo.key else '' }}>{{ mo.short_label }}</option>
-                  {% endfor %}
-                </select>
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center pt-1">
+                <label class="sm:col-span-6 flex items-center gap-2 rounded-md bg-[#111113] border border-[#27272A] px-2.5 py-1.5 text-[11px] text-[#E4E4E7] cursor-pointer">
+                  <input type="checkbox" name="enable_depth_layer" value="1" {{ 'checked' if clip.depth_enabled_eff else '' }}
+                         class="rounded border-[#3F3F46] bg-[#09090B] accent-[#6366F1]" />
+                  <span>Enable Text Behind Speaker (Depth Layer)</span>
+                </label>
+                <div class="sm:col-span-6">
+                  <input type="text" name="depth_text_override" value="{{ clip.depth_text_eff }}" maxlength="48"
+                         placeholder="Depth headline override (e.g. 99% FAIL — blank = auto)"
+                         class="cf-input !py-1.5 !px-2.5 !text-[11px] font-medium" />
+                </div>
               </div>
-              <div>
-                <label class="block text-[10px] text-[#A1A1AA] mb-1">Mode</label>
-                <select name="mode" class="cf-input !py-1.5 !px-2 !text-[11px]">
-                  {% for md in mode_choices %}
-                  <option value="{{ md.key }}" {{ 'selected' if (clip.resolved_mode_eff or 'viral') == md.key else '' }}>{{ md.short_label }}</option>
-                  {% endfor %}
-                </select>
-              </div>
-              <button type="submit" class="cf-btn cf-btn-sm cf-btn-indigo-soft w-full">Re-render GPU</button>
             </form>
           </div>
         </div>

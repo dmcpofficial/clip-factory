@@ -801,6 +801,7 @@ async def manual_clipper_page(request: Request, queued: int = 0, error: str | No
     ctx["music_tracks"] = music_tracks
     ctx["pexels_configured"] = bool((settings.pexels_api_key or "").strip())
     ctx["default_jump_cuts"] = bool(settings.enable_jump_cuts)
+    ctx["default_depth_layer"] = bool(settings.enable_depth_layer)
     ctx["queued"] = int(queued)
     ctx["error"] = error
     return templates.TemplateResponse(request, "manual.html", ctx)
@@ -815,7 +816,8 @@ async def create_manual_clip_job(
     mode: str = Form("auto"),
     max_clips: int = Form(5),
     clip_length: str = Form("25-55"),
-    enable_jump_cuts: str = Form("1"),
+    enable_jump_cuts: str = Form("0"),
+    enable_depth_layer: str = Form("0"),
     speed_factor: str = Form("1.0"),
     framing_mode: str = Form("vertical_9_16"),
     focus_prompt: str = Form(""),
@@ -856,6 +858,7 @@ async def create_manual_clip_job(
     req_m = mood.strip().lower() if mood.strip().lower() in MOOD_PROFILES else "auto"
     req_md = mode.strip().lower() if mode.strip().lower() in MODE_PROFILES else "auto"
     jump_cuts_on = enable_jump_cuts.strip().lower() in ("1", "true", "on", "yes")
+    depth_layer_on = enable_depth_layer.strip().lower() in ("1", "true", "on", "yes") and req_md != "raw"
     try:
         spd = max(1.0, min(1.05, float(speed_factor or "1.0")))
     except ValueError:
@@ -872,6 +875,7 @@ async def create_manual_clip_job(
         "max_clip_seconds": max_sec,
         "require_bg_music": req_m != "raw",
         "allow_silence_cuts": jump_cuts_on,
+        "enable_depth_layer": depth_layer_on,
         "speed_factor": spd,
         "framing_mode": framing_mode.strip().lower() or "vertical_9_16",
         "focus_prompt": focus_prompt.strip()[:300],
@@ -1003,6 +1007,16 @@ async def _render_review_or_saved(
             clean_cand = Path(clean_p_raw) if clean_p_raw else (settings.rendered_clips_dir / f"clip_{cl['id']}_clean.mp4")
             cl["has_clean_cache"] = bool(clean_cand.exists() and clean_cand.stat().st_size > 10_000)
             cl["hook_banner_eff"] = str(cl["plan"].get("hook_banner_text") or cl.get("hook_text") or "").strip()
+            cl["depth_beats_applied"] = int(cl["plan"].get("depth_beats_applied") or 0)
+            cl["depth_enabled_eff"] = bool(cl["plan"].get("enable_depth_layer", cl["resolved_mode_eff"] != "raw"))
+            _applied_txts = cl["plan"].get("depth_beats_applied_texts") or []
+            _plan_dbs = cl["plan"].get("depth_beats") or []
+            cl["depth_text_eff"] = str(
+                cl["plan"].get("depth_text_override")
+                or (_applied_txts[0] if _applied_txts else "")
+                or (_plan_dbs[0].get("text") if (_plan_dbs and isinstance(_plan_dbs[0], dict)) else "")
+                or ""
+            ).strip()
             r_words = cl["plan"].get("rendered_words") if isinstance(cl["plan"].get("rendered_words"), list) else []
             cl["subtitle_editor_text"] = format_words_for_editor(r_words) if r_words else ""
             cl["trim_start_offset"] = float(cl["plan"].get("trim_start_offset") or 0.0)
@@ -1071,6 +1085,8 @@ async def rerender_clip_with_style(
     preset: str = Form("podcast"),
     mood: str = Form("dark"),
     mode: str = Form("viral"),
+    enable_depth_layer: str = Form("0"),
+    depth_text_override: str = Form(""),
     return_view: str = Form("ready"),
 ):
     p_key = preset.strip().lower()
@@ -1079,6 +1095,8 @@ async def rerender_clip_with_style(
     p_prof = resolve_preset_profile(p_key) or CONTENT_PRESETS["podcast"]
     m_prof = resolve_mood_profile(m_key) or MOOD_PROFILES["dark"]
     md_prof = resolve_mode_profile(md_key) or MODE_PROFILES["viral"]
+    depth_on = enable_depth_layer.strip().lower() in ("1", "true", "on", "yes")
+    depth_txt_ov = depth_text_override.strip()[:48]
 
     async with get_db() as db:
         clip = await fetch_one_dict(db, "SELECT * FROM clips WHERE id = ?", (clip_id,))
@@ -1095,6 +1113,11 @@ async def rerender_clip_with_style(
         plan["accent_color"] = p_prof["accent_color"]
         plan["music_mood"] = m_prof["fallback_music_mood"] if m_prof["allow_music"] else "none"
         plan["allow_silence_cuts"] = bool(md_prof["enable_jump_cuts"])
+        plan["enable_depth_layer"] = depth_on
+        plan["depth_text_override"] = depth_txt_ov
+        if not depth_on:
+            plan["depth_beats_applied"] = 0
+            plan["depth_beats_applied_texts"] = []
         st = dict(plan.get("sample_style") or {})
         st["caption_style"] = md_prof["caption_preset"]
         st["caption_color_hex"] = p_prof["accent_color"]

@@ -183,6 +183,8 @@ MODE_PROFILES: dict[str, dict[str, Any]] = {
         "enable_broll": True,
         "enable_sfx": True,
         "max_sfx": 5,
+        "enable_depth_layer": True,
+        "depth_max_beats": 2,
         "caption_preset": "hormozi_pop",
         "description": "Trim dead air >0.35s (15ms crossfade), 3.5s hook banner, 1.12x zooms, Pexels B-roll & SFX.",
     },
@@ -202,6 +204,8 @@ MODE_PROFILES: dict[str, dict[str, Any]] = {
         "enable_broll": False,      # Skip B-roll for crisp broadcast polish
         "enable_sfx": True,
         "max_sfx": 2,
+        "enable_depth_layer": True,
+        "depth_max_beats": 1,
         "caption_preset": "clean_podcast",
         "description": "Trim pauses >0.60s, smooth EMA + 2-speaker split >1.5s, subtle 1.06x zooms, no B-roll.",
     },
@@ -221,6 +225,8 @@ MODE_PROFILES: dict[str, dict[str, Any]] = {
         "enable_broll": True,
         "enable_sfx": True,
         "max_sfx": 2,
+        "enable_depth_layer": True,
+        "depth_max_beats": 1,
         "caption_preset": "clean_podcast",
         "description": "No jump-cuts (preserves dramatic pauses), slow climax zoom-ins, cinematic pacing.",
     },
@@ -240,6 +246,8 @@ MODE_PROFILES: dict[str, dict[str, Any]] = {
         "enable_broll": False,        # No B-roll
         "enable_sfx": False,          # No heavy SFX
         "max_sfx": 0,
+        "enable_depth_layer": False,
+        "depth_max_beats": 0,
         "caption_preset": "clean_podcast",
         "description": "No jump-cuts, no banner, no B-roll/SFX — clean framing, safe subtitles & audio mastering only.",
     },

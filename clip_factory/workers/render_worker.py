@@ -560,6 +560,8 @@ class RenderWorker:
             plan["logo_position"] = str(camp_rules.get("logo_position") or "top_right")
             plan["requires_logo_or_watermark"] = bool(camp_rules.get("requires_logo_or_watermark", False))
             plan["allow_silence_cuts"] = bool(manual_opts.get("allow_silence_cuts", camp_rules.get("allow_silence_cuts", True)))
+            if "enable_depth_layer" not in plan and "enable_depth_layer" in manual_opts:
+                plan["enable_depth_layer"] = bool(manual_opts["enable_depth_layer"])
             plan["min_clip_seconds"] = int(manual_opts.get("min_clip_seconds") or camp_rules.get("min_clip_seconds") or 15)
             if manual_opts.get("is_manual_mode"):
                 plan["is_manual_mode"] = True

@@ -80,6 +80,13 @@ class StatCallout(BaseModel):
     duration_sec: float = Field(default=2.0, ge=1.2, le=3.0)
 
 
+class DepthBeat(BaseModel):
+    at_sec: float = Field(description="Relative timestamp (seconds from clip start). Beat 1 opening hook: 0.2s; Beat 2 climax/stat: mid-clip.")
+    duration_sec: float = Field(default=2.6, ge=2.0, le=3.4, description="Duration in seconds (2.2-3.2s recommended).")
+    text: str = Field(description="Ultra-short punchy uppercase headline placed behind speaker: 2-3 words for opening hook (e.g. '99% FAIL', '$10M SECRET', 'STOP WAITING') or 1-2 words/stat for climax (e.g. 'DISCIPLINE', '$500K', 'NO EXCUSES').")
+    color_style: Literal["white", "accent"] = Field(default="white", description="'white' for bold clean headline or 'accent' for preset accent highlight.")
+
+
 class WordFix(BaseModel):
     i: int = Field(description="Exact 0-based index of the misspelled word in the input list.")
     w: str = Field(description="Corrected spelling of that single word token (preserving punctuation).")
@@ -106,6 +113,10 @@ class PlannedClip(BaseModel):
     stat_callouts: list[StatCallout] = Field(
         default_factory=list,
         description="Optional 1-3 crisp stat badges (e.g. '$10M', '99%', '3 Steps') timed when the speaker says key numbers/metrics.",
+    )
+    depth_beats: list[DepthBeat] = Field(
+        default_factory=list,
+        description="Optional 1-2 cinema 'Text Behind Speaker' beats (2.2-3.2s each): Beat 1 opening hook (0.2s-3.0s, 2-3 punchy words like '99% FAIL', '$10M SECRET') and Beat 2 mid-clip climax/stat (1-2 words like 'DISCIPLINE', '$500K').",
     )
     viral_score: float = Field(ge=0.0, le=100.0, description="Predicted retention/virality score 0-100 (or 10x the 1-10 score; clips < 70/100 are skipped in Channel Growth Mode).")
     viral_score_10: float = Field(default=8.0, ge=1.0, le=10.0, description="Retention/virality score on a strict 1-10 scale (only clips >= 7.0 pass Growth Mode quality bar).")
@@ -880,6 +891,7 @@ def plan_viral_clips(
                 "  * `hook_banner_text`: Punchy 3–6 word title shown at top for the first 3.5s (e.g. 'How He Made $10M', 'Why 99% Stay Broke').\n"
                 "  * `emphasis_words`: 4–10 exact spoken power words or numbers from THIS clip to highlight larger & bolder in subtitles.\n"
                 "  * `stat_callouts`: Optional 1–3 crisp stat badges (e.g. text='$10M', '99%', '3 Steps' + relative `at_sec`) whenever the speaker drops a memorable number or framework step.\n"
+                "  * `depth_beats`: Optional 1–2 massive 'Text Behind Speaker' beats (2.2–3.2s each): Beat 1 opening hook at `at_sec=0.2` (2–3 ultra-short punchy words like '99% FAIL', '$10M SECRET', 'STOP WAITING', color_style='white'); Beat 2 mid-clip climax/stat (1–2 words or big number like 'DISCIPLINE', '$500K', 'NO EXCUSES', color_style='accent').\n"
                 "  * `zoom_beats`: 3–6 relative timestamps (seconds from clip start, roughly every 5–7s on key punchlines/emphasis) for smooth punch-in zooms & SFX.\n"
                 "  * `broll_cues`: 1–2 short 2–3 word stock search keywords + relative timestamps (2.5s each) for visual variety.\n"
                 "  * `title`, `description`, `tags`: Natural American English, YouTube Shorts optimized (include 3–5 relevant hashtags).\n"
@@ -1087,6 +1099,22 @@ def plan_viral_clips(
                 item["accent_color"] = CONTENT_PRESETS[clip_preset]["accent_color"]
                 mood_prof = MOOD_PROFILES[clip_mood]
                 item["music_mood"] = mood_prof["fallback_music_mood"] if mood_prof["allow_music"] else "none"
+                mode_prof_cur = MODE_PROFILES[clip_mode]
+                user_depth_req = rules.get("enable_depth_layer")
+                depth_on = (
+                    False
+                    if (user_depth_req is False or clip_mode == "raw")
+                    else bool(mode_prof_cur.get("enable_depth_layer", True))
+                )
+                item["enable_depth_layer"] = depth_on
+                if not depth_on:
+                    item["depth_beats"] = []
+                else:
+                    max_db = int(mode_prof_cur.get("depth_max_beats", 2))
+                    raw_db = list(item.get("depth_beats") or [])
+                    if clip_mode == "clean_pro":
+                        raw_db = [b for b in raw_db if float(b.get("at_sec", 99.0)) <= 1.2]
+                    item["depth_beats"] = raw_db[:max_db]
             elif channel_preset:
                 item["channel_preset"] = channel_preset["key"]
                 item["accent_color"] = channel_preset["accent_color"]

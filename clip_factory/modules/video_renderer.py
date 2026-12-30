@@ -12,6 +12,11 @@ import numpy as np
 from config import detect_video_encoder, settings
 from modules.broll_fetcher import prepare_broll_overlays, prepare_popup_overlays
 from modules.channel_presets import get_channel_preset
+from modules.depth_layer import (
+    composite_depth_frame,
+    prepare_validated_depth_beats,
+    resolve_depth_beats_for_clip,
+)
 from modules.downloader import find_campaign_folder_assets
 from modules.growth_presets import resolve_mode_profile, resolve_mood_profile, resolve_preset_profile
 from modules.speaker_tracker import ActiveSpeakerTracker, evaluate_zoom_factor
@@ -1884,6 +1889,41 @@ def render_clip(
         kept_indices = list(range(len(track)))
 
     total_frames = max(1, len(kept_indices))
+
+    # Selective-window "Depth Layering (Text Behind Speaker)" validation (ONLY checks 3 frames per beat; never segments full clip!)
+    cand_depth_beats = resolve_depth_beats_for_clip(
+        plan,
+        duration_sec=duration,
+        mode_key=(mode_prof["key"] if mode_prof else None),
+        accent_color_hex=accent_color_hex,
+    )
+    if time_map and cand_depth_beats:
+        for db_item in cand_depth_beats:
+            if not db_item.get("is_opening"):
+                remapped_at = _remap_time(float(db_item["at_sec"]), time_map)
+                db_item["at_sec"] = round(max(0.2, min(duration - 2.2, remapped_at)), 2)
+                db_item["end_sec"] = round(min(duration - 0.25, db_item["at_sec"] + float(db_item["duration_sec"])), 2)
+
+    broll_windows = [(float(br["at_sec"]), float(br["end_sec"])) for br in prepared_brolls]
+    validated_depth_beats, depth_segmenter = prepare_validated_depth_beats(
+        src_path=src_path,
+        start_frame=start_frame,
+        kept_indices=kept_indices,
+        track=track,
+        fps=fps,
+        out_w=out_w,
+        out_h=out_h,
+        framing_mode=framing_mode,
+        candidate_beats=cand_depth_beats,
+        crop_fn=_crop_frame_9_16,
+        zoom_cues=zoom_cues,
+        eval_zoom_fn=evaluate_zoom_factor,
+        broll_windows=broll_windows,
+    )
+    # If an opening depth beat (0.2s-3.0s) passed geometry guard, let it own the opening cleanly instead of overlapping a floating hook box!
+    if any(b.get("is_opening") for b in validated_depth_beats):
+        hook_box_style = "none"
+
     scrim_start_y, scrim_scale_u16 = _build_bottom_caption_scrim(out_w, out_h)
     best_cover_score = -1.0
     best_cover_frame: np.ndarray | None = None
@@ -1945,6 +1985,30 @@ def render_clip(
                     )
                     broll_active = True
                     break
+
+            # Selective Depth Layering (Text Behind Speaker): ONLY segments frames inside validated beat windows!
+            if (
+                depth_segmenter is not None
+                and validated_depth_beats
+                and not broll_active
+                and framing_mode == "vertical_9_16"
+                and fc.mode == "single"
+            ):
+                for db_b in validated_depth_beats:
+                    if db_b["f_start"] <= out_idx <= db_b["f_end"]:
+                        if out_idx == db_b["f_start"]:
+                            depth_segmenter.reset_temporal()
+                        fg_alpha = depth_segmenter.segment_mask(out_frame, smooth_temporal=True)
+                        if fg_alpha is not None:
+                            out_frame = composite_depth_frame(
+                                out_frame,
+                                fg_alpha,
+                                db_b["text_bgr"],
+                                db_b["text_alpha"],
+                                elapsed_sec=max(0.0, t_rel - float(db_b["at_sec"])),
+                                beat_duration_sec=max(0.5, float(db_b["duration_sec"])),
+                            )
+                        break
 
             # Composite tasteful brand/topic pop-up badge (only when no B-roll is overlapping)
             if not broll_active:
@@ -2015,6 +2079,8 @@ def render_clip(
         pass
     finally:
         cap.release()
+        if depth_segmenter is not None:
+            depth_segmenter.close()
         if best_cover_frame is not None and not aborted:
             try:
                 cv2.imwrite(str(cover_path), best_cover_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
@@ -2060,7 +2126,7 @@ def render_clip(
         accent_color_hex=accent_color_hex,
     )
 
-    # Persist fast re-burn metadata directly into `plan` so Review Queue inline edits work instantly!
+    # Persist fast re-burn & depth metadata directly into `plan` so Review Queue inline edits work instantly!
     plan["clean_path"] = str(clean_path)
     plan["rendered_words"] = rendered_words_out
     plan["hook_banner_text"] = hook_txt
@@ -2068,6 +2134,8 @@ def render_clip(
     plan["hook_banner_duration"] = top_hook_duration
     plan["hook_banner_y_ratio"] = top_hook_y_ratio
     plan["rendered_duration_sec"] = round(duration / speed_factor, 2)
+    plan["depth_beats_applied"] = len(validated_depth_beats)
+    plan["depth_beats_applied_texts"] = [str(b["text"]) for b in validated_depth_beats]
 
     if on_stage_progress:
         on_stage_progress("render", 100.0, "Render complete")

@@ -157,13 +157,22 @@
               <input type="text" name="end_time" placeholder="End" class="cf-input !bg-[#111113] !text-xs font-mono !px-2" />
             </div>
           </div>
-          <div class="flex flex-col justify-end">
-            <label class="flex items-center gap-2 rounded-lg bg-[#111113] border border-[#27272A] px-3 py-2 text-xs text-[#E4E4E7] cursor-pointer">
+          <div class="flex flex-col justify-end gap-1.5">
+            <label class="flex items-center gap-2 rounded-lg bg-[#111113] border border-[#27272A] px-3 py-1.5 text-xs text-[#E4E4E7] cursor-pointer">
               <input type="checkbox" name="enable_jump_cuts" value="1" {{ 'checked' if default_jump_cuts else '' }}
                      class="rounded border-[#3F3F46] bg-[#09090B] accent-[#6366F1]" />
               <span>Allow Jump-Cuts</span>
             </label>
           </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#111113] border border-[#27272A] px-3 py-2">
+          <label class="flex items-center gap-2.5 text-xs text-[#E4E4E7] cursor-pointer">
+            <input type="checkbox" id="cf-manual-depth-toggle" name="enable_depth_layer" value="1" {{ 'checked' if default_depth_layer else '' }}
+                   class="rounded border-[#3F3F46] bg-[#09090B] accent-[#6366F1]" />
+            <span class="font-medium">Enable Text Behind Speaker (Depth Layer)</span>
+          </label>
+          <span class="text-[10px] font-mono text-[#71717A]">Auto ON for Viral / Clean Pro / Story &middot; Auto-skips split/wide shots</span>
         </div>
 
         <div>

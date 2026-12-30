@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     output_height: int = 1920
     output_fps: int = 30
     enable_jump_cuts: bool = True  # Dead-air jump-cut tightening (>0.40s pauses trimmed to 0.08s buffer)
+    enable_depth_layer: bool = True  # Cinema "Text Behind Speaker" depth compositing on key beats
+    depth_model: str = "mediapipe"  # mediapipe | rvm_onnx
     growth_speed_factor: float = 1.0  # Optional subtle speed boost (e.g. 1.02) in Channel Growth Mode
     music_duck_threshold_db: float = -22.0
     music_volume_db: float = -24.0
