@@ -145,6 +145,8 @@ def transcribe_video(
     source_video_id: int,
     on_progress: Callable[[float, str], None] | None = None,
     should_abort: Callable[[], bool] | None = None,
+    initial_prompt: str | None = None,
+    media_id: str | None = None,
 ) -> Path:
     """Transcribe a video with word-level timestamps and export JSON (with instant abort support)."""
     if should_abort and should_abort():
@@ -173,11 +175,16 @@ def transcribe_video(
             if on_progress:
                 on_progress(5.0, f"Loading Whisper model on {dev_label}...")
             model = _get_whisper_model(force_cpu=force_cpu)
+            transcribe_kwargs: dict[str, Any] = {
+                "word_timestamps": True,
+                "vad_filter": True,
+                "vad_parameters": {"min_silence_duration_ms": 400},
+            }
+            if initial_prompt and initial_prompt.strip():
+                transcribe_kwargs["initial_prompt"] = initial_prompt.strip()[:400]
             segments_iter, info_obj = model.transcribe(
                 str(temp_wav),
-                word_timestamps=True,
-                vad_filter=True,
-                vad_parameters={"min_silence_duration_ms": 400},
+                **transcribe_kwargs,
             )
             total_dur = float(getattr(info_obj, "duration", 0.0) or 0.0)
             segs: list[dict[str, Any]] = []
@@ -221,12 +228,18 @@ def transcribe_video(
 
         payload = {
             "source_video_id": source_video_id,
+            "media_id": str(media_id or ""),
             "language": getattr(info, "language", "en"),
             "duration_sec": round(float(getattr(info, "duration", 0.0) or 0.0), 3),
             "segments": segments_out,
             "words": words_out,
         }
-        out_json.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        txt_payload = json.dumps(payload, indent=2, ensure_ascii=False)
+        out_json.write_text(txt_payload, encoding="utf-8")
+        if media_id and str(media_id).strip():
+            mid_safe = "".join(c for c in str(media_id).strip() if c.isalnum() or c in ("_", "-"))[:64]
+            if mid_safe:
+                (settings.transcripts_dir / f"{mid_safe}.json").write_text(txt_payload, encoding="utf-8")
         if on_progress:
             on_progress(100.0, f"Transcribed {len(words_out)} words")
         return out_json

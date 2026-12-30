@@ -801,10 +801,10 @@ def _apply_caption_emoji(
     if s_alpha.ndim == 2:
         s_alpha = s_alpha[:, :, None]
 
-    # Position cleanly centered directly above the .ass caption line (never colliding with text)
+    # Position cleanly in the upper safe zone (16.5% height — cleanly above the speaker's head,
+    # NEVER blocking the speaker's face, chin, or mouth!)
     x0 = max(12, min(out_w - sw - 12, (out_w - sw) // 2))
-    caption_top_y = out_h - caption_margin_v - 98
-    y0 = max(140, min(out_h - sh - 140, caption_top_y - sh - 14 + y_float))
+    y0 = max(140, min(out_h - sh - 140, int(out_h * 0.165) + y_float))
 
     result = base_frame.copy()
     roi = result[y0 : y0 + sh, x0 : x0 + sw].astype(np.float32)
@@ -1239,6 +1239,48 @@ def fast_reburn_clip(
     return out_path, ass_path, new_dur
 
 
+def _detect_baked_lower_third(
+    src_path: Path,
+    video_start_sec: float,
+    video_end_sec: float,
+) -> bool:
+    """
+    Sample 5 frames across the clip to detect bright horizontal lower-third banners/graphics
+    baked into the source podcast (e.g. Netflix schedule bars) in the 68%–86% vertical zone.
+    Returns True if >= 2 sampled frames show a bright horizontal graphic bar so subtitles can be lifted.
+    """
+    cap = cv2.VideoCapture(str(src_path))
+    if not cap.isOpened():
+        return False
+    try:
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
+        dur = max(1.0, video_end_sec - video_start_sec)
+        hits = 0
+        for frac in (0.15, 0.32, 0.50, 0.68, 0.85):
+            t_s = video_start_sec + dur * frac
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(round(t_s * fps)))
+            ok, fr = cap.read()
+            if not ok or fr is None:
+                continue
+            h, w = fr.shape[:2]
+            # Check center-horizontal strip of the lower-third band where 9:16 crop & subtitles sit
+            y1, y2 = int(h * 0.68), int(h * 0.86)
+            x1, x2 = int(w * 0.25), int(w * 0.75)
+            roi = fr[y1:y2, x1:x2]
+            if roi.size == 0:
+                continue
+            gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+            # A baked-in white/bright lower-third card has a wide horizontal band of bright pixels (>210)
+            row_bright_frac = (gray > 210).mean(axis=1)
+            if float((row_bright_frac > 0.38).mean()) >= 0.14:
+                hits += 1
+        return hits >= 2
+    except Exception:
+        return False
+    finally:
+        cap.release()
+
+
 def render_clip(
     *,
     clip_id: int,
@@ -1250,6 +1292,7 @@ def render_clip(
     on_progress: Callable[[float, str], None] | None = None,
     on_stage_progress: Callable[[str, float, str], None] | None = None,
     should_abort: Callable[[], bool] | None = None,
+    video_time_offset: float = 0.0,
 ) -> tuple[Path, Path]:
     """
     Render a 1080x1920 9:16 YouTube Short with:
@@ -1390,7 +1433,12 @@ def render_clip(
 
     proofread_words = plan.get("proofread_words") if isinstance(plan.get("proofread_words"), list) and plan.get("proofread_words") else None
     rendered_words_out: list[dict[str, Any]] = []
+    profanity_mute_windows: list[tuple[float, float]] = []
     emphasis_words = [str(w).strip() for w in (plan.get("emphasis_words") or []) if str(w).strip()]
+    video_start_sec = max(0.0, start_sec - float(video_time_offset or 0.0))
+    video_end_sec = max(video_start_sec + 0.5, end_sec - float(video_time_offset or 0.0))
+    has_lower_third = _detect_baked_lower_third(src_path, video_start_sec, video_end_sec)
+    lift_margin_v = 760 if has_lower_third else None
     ass_path = build_animated_ass(
         transcript_path,
         start_sec,
@@ -1404,6 +1452,8 @@ def render_clip(
         words_override=proofread_words,
         speed_factor=speed_factor,
         out_rendered_words=rendered_words_out,
+        out_profanity_windows=profanity_mute_windows,
+        lift_margin_v=lift_margin_v,
     )
     out_path = settings.rendered_clips_dir / f"clip_{clip_id}.mp4"
     clean_path = settings.rendered_clips_dir / f"clip_{clip_id}_clean.mp4"
@@ -1423,6 +1473,18 @@ def render_clip(
     )
     allow_broll = bool(perms.get("allow_broll_overlays", True)) and (
         bool(mode_prof["enable_broll"]) if mode_prof else True
+    )
+    # In Growth Mode, B-roll is strictly limited to `viral` mode with a valid PEXELS_API_KEY
+    # (and disabled in `story`, `clean_pro`, and `raw` modes)
+    if is_growth_mode and mode_prof and mode_prof["key"] != "viral":
+        allow_broll = False
+    allow_popups = bool(perms.get("allow_broll_overlays", True)) and (
+        (mode_prof["key"] != "raw") if mode_prof else True
+    )
+    allow_emojis = (
+        bool(getattr(settings, "enable_floating_emojis", False))
+        and bool(perms.get("allow_broll_overlays", True))
+        and (bool(mode_prof.get("enable_emojis", False)) if mode_prof else False)
     )
     allow_cam_switch = (
         True
@@ -1470,7 +1532,7 @@ def render_clip(
     )
     popup_cues = (
         _remap_cues(list(plan.get("popup_cues") or []))
-        if (allow_broll and sample_wants_popups and bool(style_profile.get("allow_popups", True)))
+        if (allow_popups and sample_wants_popups and bool(style_profile.get("allow_popups", True)))
         else []
     )
 
@@ -1570,9 +1632,9 @@ def render_clip(
             if not any(abs(float(z.get("at_sec", 0.0)) - mid_t) < 6.0 for z in zoom_cues):
                 zoom_cues.append({"at_sec": mid_t, "scale": 1.06, "duration_sec": 3.5, "style": "slow_push"})
 
-    # Fetch contextual B-roll (Pexels moving video if PEXELS_API_KEY set, else clean Openverse/Wikimedia fallback)
+    # Fetch contextual B-roll (ONLY Pexels HD vertical video when PEXELS_API_KEY is set — zero random photo fallback!)
     prepared_brolls = prepare_broll_overlays(broll_cues) if (allow_broll and broll_cues) else []
-    prepared_popups = prepare_popup_overlays(popup_cues) if (allow_broll and popup_cues) else []
+    prepared_popups = prepare_popup_overlays(popup_cues) if (allow_popups and popup_cues) else []
 
     # Layer subtle Mood/Mode-aware SFX (-14.5 to -18 dB): whoosh on hook/B-roll/stitch, soft pop on key zoom beats
     if allow_sfx and stitch_at_sec is not None and stitch_at_sec > 1.0:
@@ -1627,10 +1689,13 @@ def render_clip(
         _cpos = str(sample_style.get("caption_position") or "bottom").lower()
         caption_margin_v = 800 if _cpos == "middle" else 1020 if _cpos == "upper_middle" else 590
     prepared_emojis: list[dict[str, Any]] = []
-    if allow_broll:
+    if allow_emojis:
+        min_emoji_start = max(3.6, top_hook_duration + 0.3) if hook_box_style != "none" else 2.2
         for ec in extract_caption_emoji_cues(
-            transcript_path, start_sec, end_sec, max_emojis=4, min_gap_sec=7.5, content_style=content_style, time_map=time_map
+            transcript_path, start_sec, end_sec, max_emojis=3, min_gap_sec=9.0, content_style=content_style, time_map=time_map
         ):
+            if float(ec.get("at_sec", 0.0)) < min_emoji_start:
+                continue
             sprite = _prerender_emoji_sprite(ec["emoji"])
             if sprite is not None:
                 prepared_emojis.append({**ec, "bgr": sprite[0], "alpha": sprite[1]})
@@ -1691,10 +1756,12 @@ def render_clip(
             or True
         ),
     )
+    video_start_sec = max(0.0, start_sec - float(video_time_offset or 0.0))
+    video_end_sec = max(video_start_sec + 0.5, end_sec - float(video_time_offset or 0.0))
     track, fps, _w, _h = tracker.compute_crop_track(
         src_path,
-        start_sec,
-        end_sec,
+        video_start_sec,
+        video_end_sec,
         speech_intervals=speech_intervals or None,
         on_progress=_ft_progress,
     )
@@ -1725,7 +1792,7 @@ def render_clip(
         "-i",
         "pipe:0",
         "-ss",
-        f"{start_sec:.3f}",
+        f"{video_start_sec:.3f}",
         "-t",
         f"{orig_duration:.3f}",
         "-i",
@@ -1795,12 +1862,27 @@ def render_clip(
     else:
         voice_in_label = "[1:a]"
 
+    # Optional heavy-profanity 250ms audio dip/mute guard (Shorts & TikTok reach protection)
+    profanity_dip_clause = ""
+    if bool(getattr(settings, "censor_heavy_profanity", True)) and profanity_mute_windows:
+        # Merge overlapping windows and build FFmpeg volume=0 enable expressions
+        profanity_mute_windows.sort()
+        merged_pw: list[tuple[float, float]] = [profanity_mute_windows[0]]
+        for ps, pe in profanity_mute_windows[1:]:
+            ls, le = merged_pw[-1]
+            if ps <= le + 0.08:
+                merged_pw[-1] = (ls, max(le, pe))
+            else:
+                merged_pw.append((ps, pe))
+        between_terms = "+".join(f"between(t,{ps:.3f},{pe:.3f})" for ps, pe in merged_pw[:12])
+        profanity_dip_clause = f",volume=enable='{between_terms}':volume=0"
+
     filter_parts.append(
         f"{voice_in_label}aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
         "highpass=f=80,"
         "equalizer=f=3200:t=q:w=1.2:g=2.2,"
         "acompressor=threshold=-20dB:ratio=2.6:attack=15:release=140:makeup=2,"
-        f"loudnorm=I=-14:TP=-1.5:LRA=11{a_speed_clause},"
+        f"loudnorm=I=-14:TP=-1.5:LRA=11{a_speed_clause}{profanity_dip_clause},"
         f"afade=t=in:st=0:d=0.08,afade=t=out:st={fade_out_start:.3f}:d=0.22[voice_raw]"
     )
 
@@ -1870,7 +1952,7 @@ def render_clip(
     err_thread.start()
 
     cap = cv2.VideoCapture(str(src_path))
-    start_frame = int(round(start_sec * fps))
+    start_frame = int(round(video_start_sec * fps))
     cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
 
     # Build exact list of kept frame indices + locate 150ms visual cross-dissolve boundary for multi-segment stitch!

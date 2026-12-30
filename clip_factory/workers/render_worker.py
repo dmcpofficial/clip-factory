@@ -12,6 +12,7 @@ from modules.downloader import (
     BrandAssetsOnlyError,
     DownloadPausedError,
     download_brand_assets,
+    download_clip_slice,
     download_source_media,
     extract_media_id,
     find_cached_media,
@@ -254,10 +255,41 @@ class RenderWorker:
 
         try:
             from pathlib import Path
+            from config import settings as _cfg
+
             existing_path = Path(src["local_path"]) if src.get("local_path") else None
             if not (existing_path and existing_path.exists() and existing_path.stat().st_size > 10_000):
                 existing_path = find_cached_media(src["source_url"])
 
+            canonical_mid = str(src.get("media_id") or extract_media_id(src["source_url"]) or "")
+            existing_transcript = Path(src["transcript_path"]) if src.get("transcript_path") else None
+            if not (existing_transcript and existing_transcript.exists() and existing_transcript.stat().st_size > 100):
+                candidate_tr = _cfg.transcripts_dir / f"src_{src_id}.json"
+                if candidate_tr.exists() and candidate_tr.stat().st_size > 100:
+                    existing_transcript = candidate_tr
+            if not (existing_transcript and existing_transcript.exists() and existing_transcript.stat().st_size > 100) and canonical_mid:
+                mid_safe = "".join(c for c in canonical_mid if c.isalnum() or c in ("_", "-"))[:64]
+                mid_tr = _cfg.transcripts_dir / f"{mid_safe}.json"
+                if mid_tr.exists() and mid_tr.stat().st_size > 100:
+                    existing_transcript = mid_tr
+                else:
+                    async with get_db() as db:
+                        prev_row = await fetch_one_dict(
+                            db,
+                            """
+                            SELECT transcript_path FROM source_videos
+                            WHERE media_id = ? AND transcript_path != ''
+                            ORDER BY id DESC LIMIT 1
+                            """,
+                            (canonical_mid,),
+                        )
+                    if prev_row and prev_row.get("transcript_path"):
+                        prev_p = Path(str(prev_row["transcript_path"]))
+                        if prev_p.exists() and prev_p.stat().st_size > 100:
+                            existing_transcript = prev_p
+
+            # Fast Re-Clip path: if we ALREADY have a saved transcript, NEVER re-download the full source video!
+            # Go straight to Gemini planning and download only 30-55s clip slices on demand during rendering.
             if existing_path and existing_path.exists() and existing_path.stat().st_size > 10_000:
                 meta = await asyncio.to_thread(probe_video_metadata, existing_path)
                 dl_info = {
@@ -269,6 +301,18 @@ class RenderWorker:
                     "render_worker",
                     "download_skip",
                     f"Reusing cached video for source #{src_id}: {existing_path.name}",
+                    ref_id=src_id,
+                )
+            elif existing_transcript and existing_transcript.exists() and existing_transcript.stat().st_size > 100:
+                dl_info = {
+                    "local_path": "",
+                    "title": src.get("title") or f"source_{src_id}",
+                    "duration_sec": float(src.get("duration_sec") or 0.0),
+                }
+                await log_job(
+                    "render_worker",
+                    "download_skip",
+                    f"Re-Clip: reusing saved transcript for source #{src_id} (skipping full download — sending straight to Gemini)",
                     ref_id=src_id,
                 )
             else:
@@ -299,13 +343,6 @@ class RenderWorker:
                 )
                 await db.commit()
 
-            existing_transcript = Path(src["transcript_path"]) if src.get("transcript_path") else None
-            if not (existing_transcript and existing_transcript.exists() and existing_transcript.stat().st_size > 100):
-                from config import settings as _cfg
-                candidate_tr = _cfg.transcripts_dir / f"src_{src_id}.json"
-                if candidate_tr.exists() and candidate_tr.stat().st_size > 100:
-                    existing_transcript = candidate_tr
-
             if existing_transcript and existing_transcript.exists() and existing_transcript.stat().st_size > 100:
                 transcript_path = existing_transcript
                 await log_job(
@@ -324,6 +361,8 @@ class RenderWorker:
                     src_id,
                     lambda pct, detail: self.set_progress(pct, detail, stage="transcribing", source_id=src_id),
                     lambda: self._is_aborted(campaign_id, src_id),
+                    str(dl_info.get("title") or src.get("title") or ""),
+                    canonical_mid,
                 )
 
             if self._is_aborted(campaign_id, src_id):
@@ -524,7 +563,7 @@ class RenderWorker:
             clip = await fetch_one_dict(
                 db,
                 """
-                SELECT cl.*, sv.local_path, sv.transcript_path, sv.manual_options_json, c.rules_json
+                SELECT cl.*, sv.source_url, sv.local_path, sv.transcript_path, sv.manual_options_json, c.rules_json
                 FROM clips cl
                 JOIN source_videos sv ON sv.id = cl.source_video_id
                 JOIN campaigns c ON c.id = cl.campaign_id
@@ -596,19 +635,52 @@ class RenderWorker:
                     except Exception:
                         pass
 
-            rendered_path, subtitle_path = await asyncio.to_thread(
-                render_clip,
-                clip_id=clip_id,
-                source_video_path=clip["local_path"],
-                transcript_path=clip["transcript_path"],
-                start_sec=float(clip["start_sec"]),
-                end_sec=float(clip["end_sec"]),
-                plan=plan,
-                on_stage_progress=lambda stg, pct, detail: self.set_progress(
-                    pct, detail, stage=stg, source_id=clip_src_id, clip_id=clip_id
-                ),
-                should_abort=lambda: self._is_aborted(clip_camp_id, clip_src_id),
-            )
+            # If raw source video was auto-cleaned on a Re-Clip, fetch ONLY this clip's 30-55s slice!
+            from pathlib import Path as _Path
+            effective_src_path = str(clip.get("local_path") or "").strip()
+            temp_slice_path: _Path | None = None
+            video_time_offset = 0.0
+            if not (effective_src_path and _Path(effective_src_path).exists() and _Path(effective_src_path).stat().st_size > 10_000):
+                cached_p = find_cached_media(str(clip.get("source_url") or ""))
+                if cached_p and cached_p.exists() and cached_p.stat().st_size > 10_000:
+                    effective_src_path = str(cached_p)
+                else:
+                    self.set_progress(1.0, "Downloading clip slice...", stage="download", source_id=clip_src_id, clip_id=clip_id)
+                    await log_job(
+                        "render_worker",
+                        "download_slice",
+                        f"Downloading only {float(clip['start_sec']):.1f}s–{float(clip['end_sec']):.1f}s slice for clip #{clip_id}",
+                        ref_id=clip_id,
+                    )
+                    temp_slice_path, video_time_offset = await asyncio.to_thread(
+                        download_clip_slice,
+                        str(clip.get("source_url") or ""),
+                        clip_id,
+                        float(clip["start_sec"]),
+                        float(clip["end_sec"]),
+                        lambda pct, detail: self.set_progress(pct, detail, stage="download", source_id=clip_src_id, clip_id=clip_id),
+                        lambda: self._is_aborted(clip_camp_id, clip_src_id),
+                    )
+                    effective_src_path = str(temp_slice_path)
+
+            try:
+                rendered_path, subtitle_path = await asyncio.to_thread(
+                    render_clip,
+                    clip_id=clip_id,
+                    source_video_path=effective_src_path,
+                    transcript_path=clip["transcript_path"],
+                    start_sec=float(clip["start_sec"]),
+                    end_sec=float(clip["end_sec"]),
+                    plan=plan,
+                    on_stage_progress=lambda stg, pct, detail: self.set_progress(
+                        pct, detail, stage=stg, source_id=clip_src_id, clip_id=clip_id
+                    ),
+                    should_abort=lambda: self._is_aborted(clip_camp_id, clip_src_id),
+                    video_time_offset=video_time_offset,
+                )
+            finally:
+                if temp_slice_path and temp_slice_path.exists():
+                    temp_slice_path.unlink(missing_ok=True)
 
             clean_p_str = str(plan.get("clean_path") or "")
             rendered_dur = float(plan.get("rendered_duration_sec") or clip["duration_sec"])

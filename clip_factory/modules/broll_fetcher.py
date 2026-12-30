@@ -110,11 +110,37 @@ def fetch_broll_image(search_query: str, timeout_sec: float = 10.0) -> Path | No
 
 BROLL_VIDEO_DIR = settings.assets_dir / "broll_videos"
 
+# Reject novelty, household product, meme, or ad stock results that break immersion
+_BROLL_REJECT_TERMS = (
+    "soap", "detergent", "shampoo", "bottle", "cosmetic", "packaging",
+    "mockup", "meme", "cartoon", "comic", "clipart", "toy", "doll",
+    "puppet", "funny-product", "advertisement", "commercial-product",
+    "dish", "laundry", "cleaning-product", "perfume",
+)
+
+
+def _is_relevant_stock_video(vid: dict[str, Any], query: str) -> bool:
+    """Filter out novelty/product/meme Pexels results and prefer genuine vertical HD clips."""
+    slug = str(vid.get("url") or "").lower()
+    tags = " ".join(str(t).lower() for t in (vid.get("tags") or []))
+    meta = f"{slug} {tags}"
+    q_low = (query or "").lower()
+    for bad in _BROLL_REJECT_TERMS:
+        if bad in meta and bad not in q_low:
+            return False
+    w = int(vid.get("width") or 0)
+    h = int(vid.get("height") or 0)
+    if w > 0 and h > 0 and h < w * 0.9:
+        # Reject ultra-wide landscape videos when portrait orientation was requested
+        return False
+    return True
+
 
 def fetch_broll_video(search_query: str, timeout_sec: float = 15.0) -> Path | None:
     """
-    Fetch a short 0-copyright HD vertical/landscape stock video clip via Pexels Video API
-    (when PEXELS_API_KEY is configured in .env), caching locally in assets/broll_videos/.
+    Fetch a short 0-copyright HD vertical stock video clip via Pexels Video API
+    (ONLY when PEXELS_API_KEY is configured in .env), caching locally in assets/broll_videos/.
+    Rejects novelty/product/meme results so stock B-roll stays grounded and high-quality.
     """
     api_key = (getattr(settings, "pexels_api_key", "") or "").strip()
     query = (search_query or "").strip()
@@ -128,14 +154,21 @@ def fetch_broll_video(search_query: str, timeout_sec: float = 15.0) -> Path | No
         with httpx.Client(timeout=timeout_sec, follow_redirects=True, headers={"Authorization": api_key, "User-Agent": USER_AGENT}) as client:
             resp = client.get(
                 "https://api.pexels.com/videos/search",
-                params={"query": query, "per_page": 4, "orientation": "portrait"},
+                params={"query": query, "per_page": 8, "orientation": "portrait"},
             )
             if resp.status_code != 200:
                 return None
             for vid in resp.json().get("videos") or []:
+                if not _is_relevant_stock_video(vid, query):
+                    continue
                 files = vid.get("video_files") or []
-                # Pick a lightweight HD MP4 (720p-1080p)
-                mp4s = [f for f in files if str(f.get("file_type") or "").endswith("mp4") and int(f.get("width") or 0) >= 540]
+                # Pick a lightweight vertical HD MP4 (720p-1080p)
+                mp4s = [
+                    f for f in files
+                    if str(f.get("file_type") or "").endswith("mp4")
+                    and int(f.get("width") or 0) >= 540
+                    and int(f.get("height") or 0) >= int(f.get("width") or 0)
+                ]
                 mp4s.sort(key=lambda f: abs(int(f.get("width") or 720) - 720))
                 if not mp4s:
                     continue
@@ -153,9 +186,12 @@ def fetch_broll_video(search_query: str, timeout_sec: float = 15.0) -> Path | No
 
 def prepare_broll_overlays(broll_cues: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
-    Download/load B-roll moving videos (if Pexels API configured) or contextual photos into memory.
-    Returns list of dicts: {at_sec, end_sec, style, image_bgr, video_frames?}.
+    Download/load vertical HD moving stock video B-roll via Pexels Video API.
+    When PEXELS_API_KEY is not configured, returns [] cleanly (NO random Openverse/Wikimedia photo fallback!).
     """
+    api_key = (getattr(settings, "pexels_api_key", "") or "").strip()
+    if not api_key:
+        return []
     ready: list[dict[str, Any]] = []
     for cue in broll_cues or []:
         query = str(cue.get("search_query") or "").strip()
@@ -164,42 +200,26 @@ def prepare_broll_overlays(broll_cues: list[dict[str, Any]]) -> list[dict[str, A
         at = max(0.5, float(cue.get("at_sec", 0.0)))
         dur = float(np.clip(float(cue.get("duration_sec", 2.5)), 1.5, 4.0))
 
-        # Prefer real moving stock video B-roll when Pexels API key is available
         v_path = fetch_broll_video(query)
-        if v_path is not None:
-            cap = cv2.VideoCapture(str(v_path))
-            frames: list[np.ndarray] = []
-            if cap.isOpened():
-                while len(frames) < 96:
-                    ok, fr = cap.read()
-                    if not ok:
-                        break
-                    frames.append(fr)
-                cap.release()
-            if len(frames) >= 12:
-                ready.append({
-                    "at_sec": at,
-                    "end_sec": at + dur,
-                    "style": str(cue.get("style") or "fullscreen"),
-                    "image_bgr": frames[0],
-                    "video_frames": frames,
-                })
-                continue
-
-        img_path = fetch_broll_image(query)
-        if not img_path:
+        if v_path is None:
             continue
-        img = cv2.imread(str(img_path), cv2.IMREAD_COLOR)
-        if img is None:
-            continue
-        ready.append(
-            {
+        cap = cv2.VideoCapture(str(v_path))
+        frames: list[np.ndarray] = []
+        if cap.isOpened():
+            while len(frames) < 96:
+                ok, fr = cap.read()
+                if not ok:
+                    break
+                frames.append(fr)
+            cap.release()
+        if len(frames) >= 12:
+            ready.append({
                 "at_sec": at,
                 "end_sec": at + dur,
-                "style": str(cue.get("style") or "pip_top"),
-                "image_bgr": img,
-            }
-        )
+                "style": str(cue.get("style") or "fullscreen"),
+                "image_bgr": frames[0],
+                "video_frames": frames,
+            })
     return ready
 
 

@@ -124,17 +124,71 @@ PRESET_COPY_VOICES: dict[str, str] = {
 }
 
 
-def _human_metadata_rules_block(preset_key: str | None = None) -> str:
+def extract_speaker_context(video_title: str = "", channel_name: str = "") -> str:
+    """
+    Build a concise explicit speaker/show context string from the source video title & channel
+    so Gemini never writes vague placeholders like 'the guest' or confuses host with guest.
+    """
+    t = re.sub(r"\s+", " ", (video_title or "")).strip()
+    ch = re.sub(r"\s+", " ", (channel_name or "")).strip()
+    known_hosts = {
+        "diary of a ceo": "Steven Bartlett (Host)",
+        "doac": "Steven Bartlett (Host)",
+        "joe rogan": "Joe Rogan (Host)",
+        "jre": "Joe Rogan (Host)",
+        "modern wisdom": "Chris Williamson (Host)",
+        "lex fridman": "Lex Fridman (Host)",
+        "huberman lab": "Andrew Huberman (Host)",
+        "flagrant": "Andrew Schulz (Host)",
+        "shawn ryan": "Shawn Ryan (Host)",
+        "patrick bet-david": "Patrick Bet-David (Host)",
+        "pbd podcast": "Patrick Bet-David (Host)",
+        "impaulsive": "Logan Paul (Host)",
+        "theo von": "Theo Von (Host)",
+        "my first million": "Sam Parr & Shaan Puri (Hosts)",
+        "all-in": "Chamath, Jason, Sacks & Friedberg (Hosts)",
+        "iced coffee hour": "Graham Stephan & Jack Selby (Hosts)",
+    }
+    combined = f"{t} {ch}".lower()
+    detected_host = ""
+    for kw, host_label in known_hosts.items():
+        if kw in combined:
+            detected_host = host_label
+            break
+
+    parts: list[str] = []
+    if t:
+        parts.append(f"Video Title: {t}")
+    if ch:
+        parts.append(f"Channel: {ch}")
+    if detected_host:
+        parts.append(f"Podcast Host: {detected_host}")
+    return " | ".join(parts)
+
+
+def _human_metadata_rules_block(preset_key: str | None = None, speaker_context: str = "") -> str:
     pk = str(preset_key or "podcast").strip().lower()
     voice = PRESET_COPY_VOICES.get(pk, PRESET_COPY_VOICES["podcast"])
+    spk_rule = (
+        f"- SPEAKER ATTRIBUTION (STRICT — {speaker_context}): Identify the exact speaker(s) from the source video title/channel. "
+        "NEVER write generic placeholders like 'the guest', 'the host', or 'this speaker' when their real name is known, "
+        "and NEVER confuse the podcast host with a guest. Always include the main speaker's full name naturally in the title "
+        "OR the first sentence of the description AND in the hashtags for US topic discovery.\n"
+        if speaker_context
+        else (
+            "- SPEAKER ATTRIBUTION: If a real speaker name is mentioned in the video title or transcript, use their actual name "
+            "(never vague 'the guest' or 'this speaker') and include it naturally in the description and hashtags.\n"
+        )
+    )
     return (
         "TITLE & DESCRIPTION RULES (NATURAL HUMAN US ENGLISH — STRICT):\n"
         f"- VOICE ({pk.upper()}): {voice}\n"
+        f"{spk_rule}"
         "- `title`: Strictly 40–60 characters. Punchy curiosity hook in casual American English. "
         "NO ALL-CAPS spam (normal sentence case or light title case only; acronyms like CEO/AI/US are fine). No hashtags in title.\n"
         "- `description`: 1–2 short, natural lines about what happens in the clip (mentioning the speaker/topic naturally for SEO) "
         "+ 1 short casual engagement question (e.g. 'Would you agree with this?' or 'Do you think he's right?') "
-        "+ 3–5 targeted niche/topic hashtags at the very end (e.g. '#howardlutnick #businessstories #entrepreneurship #shorts').\n"
+        "+ 3–5 targeted niche/topic hashtags at the very end (e.g. '#tysonfury #boxingmindset #entrepreneurship #shorts').\n"
         "- BANNED ROBOTIC AI PHRASES (NEVER USE): 'shares the incredible story', 'reveals staggering details', "
         "'in this video', 'ultimate guide', 'dives deep into', 'breaks down the shocking truth', 'you won\\'t believe'.\n"
         "- BANNED SPAM HASHTAGS (NEVER USE): #fyp, #foryou, #foryoupage, #viral, #viralshorts, #trending, #USA, #America.\n"
@@ -227,12 +281,13 @@ def regenerate_clip_metadata(
         if rules.get("no_clickbait"):
             cr_constraints += "- STRICT: Stay 100% truthful to what was actually said; zero clickbait.\n"
 
+    spk_ctx = extract_speaker_context(video_title=video_title, channel_name=campaign_name)
     prompt = (
         "Write a fresh, natural YouTube Shorts / TikTok `title` and `description` (with targeted hashtags at the end) "
         "for this short video clip. Return ONLY `title` and `description`.\n\n"
-        f"{_human_metadata_rules_block(pk)}\n"
+        f"{_human_metadata_rules_block(pk, speaker_context=spk_ctx)}\n"
         + (f"CAMPAIGN CONSTRAINTS:\n{cr_constraints}\n" if cr_constraints else "")
-        + f"SOURCE VIDEO / TOPIC: {video_title or campaign_name or 'Short clip'}\n"
+        + f"SOURCE VIDEO / TOPIC: {spk_ctx or video_title or campaign_name or 'Short clip'}\n"
         + (f"PREVIOUS TITLE (write a fresh, noticeably better angle): {current_title}\n" if current_title else "")
         + f"\nSPOKEN CLIP TRANSCRIPT:\n{(clip_transcript or '')[:3500]}\n"
     )
@@ -550,9 +605,10 @@ def proofread_clip_words(
 ) -> list[dict[str, Any]]:
     """
     Lightweight Gemini subtitle proofreader:
-    Spell-checks proper nouns, creator names, and finance/tech terms using `video_title` as context
-    by returning ONLY sparse index replacements `[{"i": idx, "w": "Fixed"}]`, guaranteeing 100%
-    exact word-level timestamp alignment with zero drift.
+    Spell-checks proper nouns, creator names, accent mishearings (e.g. British/regional accents
+    & number confusions like '14' vs '40', 'been' vs 'Ben', 'left' vs 'lift'), and finance/tech terms
+    using `video_title` + speaker context as reference. Returns ONLY sparse index replacements
+    `[{"i": idx, "w": "Fixed"}]`, guaranteeing 100% exact word-level timestamp alignment with zero drift.
     """
     cleaned = [
         {"word": str(w.get("word") or "").strip(), "start": float(w["start"]), "end": float(w["end"])}
@@ -562,15 +618,22 @@ def proofread_clip_words(
     if not cleaned or not settings.gemini_api_key or len(cleaned) > 350:
         return cleaned
 
+    spk_ctx = extract_speaker_context(video_title=video_title)
     indexed = [{"i": idx, "w": item["word"]} for idx, item in enumerate(cleaned)]
     prompt = (
-        "You are a fast subtitle proofreader for a short-form video clip.\n"
-        f"VIDEO TITLE (context for names/brands/terms): {video_title or 'Unknown'}\n\n"
+        "You are a precision subtitle proofreader for a short-form video clip.\n"
+        f"SOURCE CONTEXT (names/brands/topics): {spk_ctx or video_title or 'Unknown'}\n\n"
         "TASK:\n"
-        "- Inspect the indexed speech-to-text word list below.\n"
-        "- Fix ONLY clear transcription errors: proper nouns, creator/guest names, company/brand names, "
-        "finance/business/tech terms (e.g. 'Mr. Beast'->'MrBeast', 'N vidia'->'Nvidia', 'S&P'->'S&P', 'chat GPT'->'ChatGPT', 'SaaS', 'EBITDA').\n"
-        "- NEVER rewrite grammar, NEVER add/remove words, NEVER change words that are already spelled accurately.\n"
+        "- Inspect the indexed speech-to-text word list below and read it aloud as natural English.\n"
+        "- Fix CLEAR Whisper speech-to-text mishearings (pay special attention to UK / Northern English / Irish / Australian / regional accents & fast speech):\n"
+        "  1) Proper nouns, host/guest/celebrity names, brand names (e.g. 'Mr. Beast'->'MrBeast', 'N vidia'->'Nvidia', "
+        "'Louis Through'->'Louis Theroux', 'Vladimir Klitschko'->'Wladimir Klitschko', 'been'->'Ben' when referring to a person).\n"
+        "  2) Regional / British / Northern UK dialect & homophone/number errors that corrupt sentence meaning "
+        "(e.g. 'me hiding shyness'->'me height and size', 'round at my'->'round it. My', 'and I\\'m both'->'on Friday', "
+        "'left off my shoulders'->'lift', '14 a row' when next words say '40th fight'->'40', "
+        "'everyone arms'->'every one of \\'em', 'what a fun'->'would have done', 'camera canvas'->'off the canvas').\n"
+        "  3) Missing contractions/apostrophes ('nothings'->'nothing\\'s', 'dont'->'don\\'t') and finance/business/tech terms ('S&P', 'ChatGPT', 'SaaS', 'EBITDA').\n"
+        "- STRICT RULES: NEVER rewrite grammar, NEVER add or remove indices, NEVER change words that already make sense.\n"
         "- Return ONLY the changed indices in `fixes` (empty list if everything looks accurate).\n\n"
         f"WORDS JSON:\n{json.dumps(indexed, ensure_ascii=False)}"
     )
@@ -592,6 +655,299 @@ def proofread_clip_words(
     except Exception:
         pass
     return cleaned
+
+
+_SENTENCE_END_CHARS = (".", "!", "?")
+_LEADING_FILLERS = {"um", "uh", "uhh", "umm", "erm", "ah", "so", "well", "yeah", "like", "and", "but"}
+# Words that NEVER validly end a complete spoken sentence/clause
+_INCOMPLETE_TRAILING_WORDS = {
+    "like", "and", "but", "because", "so", "or", "that", "which", "who", "when", "where",
+    "if", "to", "of", "in", "on", "at", "for", "with", "from", "by", "as", "into", "about",
+    "the", "a", "an", "my", "your", "his", "her", "our", "their", "this", "these", "those",
+    "are", "is", "was", "were", "be", "been", "being", "have", "has", "had", "do", "does",
+    "did", "will", "would", "could", "should", "can", "may", "might", "just", "very", "really",
+    "um", "uh", "uhh", "umm", "erm",
+}
+_CUE_STOPWORDS = {
+    "the", "and", "for", "with", "that", "this", "from", "your", "have", "they",
+    "were", "been", "into", "about", "what", "when", "where", "which", "their",
+    "there", "would", "could", "should", "just", "than", "then", "them", "very",
+    "over", "more", "most", "some", "only", "also", "here", "after", "before",
+    "years", "year", "time", "days", "day", "row", "top", "best", "ever", "real",
+}
+
+
+def _snap_clip_to_sentence_boundaries(
+    words_all: list[dict[str, Any]],
+    c_start: float,
+    c_end: float,
+    min_len: float,
+    max_len: float = 58.6,
+) -> tuple[float, float]:
+    """
+    Snap Gemini's raw [c_start, c_end] strictly to clean sentence boundaries so clips
+    NEVER start mid-sentence or cut off mid-word / mid-thought / on a dangling interviewer question.
+    """
+    if not words_all:
+        return round(max(0.0, c_start), 2), round(c_end, 2)
+
+    n = len(words_all)
+
+    def _is_sentence_start(idx: int) -> bool:
+        if idx <= 0:
+            return True
+        prev_w = str(words_all[idx - 1].get("word") or "").strip()
+        if prev_w.endswith(_SENTENCE_END_CHARS):
+            return True
+        gap = float(words_all[idx]["start"]) - float(words_all[idx - 1]["end"])
+        return gap >= 0.35
+
+    def _is_sentence_end(idx: int) -> bool:
+        if idx >= n - 1:
+            return True
+        cur_w = str(words_all[idx].get("word") or "").strip()
+        cur_clean = cur_w.strip(".,!?;:\"'()[] ").lower()
+        # Hard guard: NEVER treat a trailing conjunction/preposition/incomplete word ("are like", "and", "but") as a sentence end!
+        if cur_clean in _INCOMPLETE_TRAILING_WORDS:
+            return False
+        gap = float(words_all[idx + 1]["start"]) - float(words_all[idx]["end"])
+        if cur_w.endswith(_SENTENCE_END_CHARS):
+            # Prefer a natural pause >= 0.20s or clean sentence break
+            return gap >= 0.15 or (idx + 1 < n and str(words_all[idx + 1].get("word") or "")[:1].isupper())
+        return gap >= 0.65
+
+    def _is_strong_sentence_end(idx: int) -> bool:
+        """Terminal punctuation (., ?, !) followed by a pause >= 0.25s and NOT an incomplete clause."""
+        if idx >= n - 1:
+            return True
+        cur_w = str(words_all[idx].get("word") or "").strip()
+        cur_clean = cur_w.strip(".,!?;:\"'()[] ").lower()
+        if cur_clean in _INCOMPLETE_TRAILING_WORDS:
+            return False
+        gap = float(words_all[idx + 1]["start"]) - float(words_all[idx]["end"])
+        return cur_w.endswith(_SENTENCE_END_CHARS) and gap >= 0.25
+
+    # 1) Find the word index closest to c_start and c_end
+    start_idx = 0
+    for i, w in enumerate(words_all):
+        if float(w["end"]) > c_start:
+            start_idx = i
+            break
+    end_idx = n - 1
+    for i in range(n - 1, -1, -1):
+        if float(words_all[i]["start"]) < c_end:
+            end_idx = i
+            break
+    if end_idx <= start_idx:
+        return round(max(0.0, c_start), 2), round(c_end, 2)
+
+    # 2) Snap start_idx to nearest clean sentence start within [-3.0s, +4.0s]
+    best_start = start_idx
+    best_start_dist = 1e9
+    for i in range(max(0, start_idx - 18), min(end_idx - 4, start_idx + 20) + 1):
+        t_i = float(words_all[i]["start"])
+        if t_i < c_start - 3.0 or t_i > c_start + 4.0:
+            continue
+        if _is_sentence_start(i):
+            # Ensure remaining clip length still meets min_len
+            if (float(words_all[end_idx]["end"]) - t_i) < (min_len - 2.0):
+                continue
+            dist = abs(t_i - c_start)
+            if dist < best_start_dist:
+                best_start_dist = dist
+                best_start = i
+
+    # Skip leading filler words right at the snapped start
+    while best_start < min(end_idx - 4, best_start + 3):
+        tok = str(words_all[best_start].get("word") or "").strip(".,!?;:\"' ").lower()
+        if tok in _LEADING_FILLERS and (float(words_all[end_idx]["end"]) - float(words_all[best_start + 1]["start"])) >= min_len:
+            best_start += 1
+        else:
+            break
+
+    # 3) Snap end_idx FORWARD (up to +7.5s, keeping total <= max_len) to finish the final sentence cleanly!
+    #    Prefer a strong sentence end (terminal . ? ! + pause >= 0.25s); NEVER stop on an incomplete clause ("are like", "and", "but").
+    start_t_ref = float(words_all[best_start]["start"])
+    best_end = end_idx
+    if not _is_strong_sentence_end(end_idx):
+        found_fwd = False
+        first_soft_end = -1
+        for j in range(end_idx, min(n, end_idx + 45)):
+            t_end_j = float(words_all[j]["end"])
+            if (t_end_j - float(words_all[end_idx]["end"])) > 7.5:
+                break
+            if (t_end_j - start_t_ref) > (max_len - 0.35):
+                break
+            if _is_strong_sentence_end(j):
+                best_end = j
+                found_fwd = True
+                break
+            if first_soft_end == -1 and _is_sentence_end(j):
+                first_soft_end = j
+        if not found_fwd and first_soft_end != -1:
+            best_end = first_soft_end
+            found_fwd = True
+        if not found_fwd:
+            # Couldn't extend forward without exceeding max_len -> trim back to previous complete sentence end
+            for j in range(end_idx, max(best_start + 5, end_idx - 30), -1):
+                if _is_sentence_end(j) and (float(words_all[j]["end"]) - start_t_ref) >= min_len:
+                    best_end = j
+                    break
+
+    # Final safety pass: if best_end STILL lands on a forbidden incomplete trailing word, walk back to the previous sentence end
+    if str(words_all[best_end].get("word") or "").strip(".,!?;:\"'()[] ").lower() in _INCOMPLETE_TRAILING_WORDS:
+        for j in range(best_end - 1, max(best_start + 5, best_end - 25), -1):
+            if _is_sentence_end(j) and (float(words_all[j]["end"]) - start_t_ref) >= max(10.0, min_len - 3.0):
+                best_end = j
+                break
+
+    # 4) Anti-dangling-interviewer-question guard:
+    # If the clip ends with a short trailing question/fragment (<= 9 words after the previous '.' or '!')
+    # that ends in '?' or lacks terminal punctuation, trim cleanly back to the previous sentence payoff!
+    prev_term = -1
+    for j in range(best_end - 1, max(best_start + 5, best_end - 11), -1):
+        w_txt = str(words_all[j].get("word") or "").strip()
+        if w_txt.endswith((".", "!")):
+            prev_term = j
+            break
+    if prev_term != -1:
+        tail_words = words_all[prev_term + 1 : best_end + 1]
+        tail_last = str(words_all[best_end].get("word") or "").strip()
+        if 1 <= len(tail_words) <= 9 and (tail_last.endswith("?") or not tail_last.endswith((".", "!"))):
+            if (float(words_all[prev_term]["end"]) - start_t_ref) >= min_len:
+                best_end = prev_term
+
+    # Apply natural 0.08s lead-in and 0.35s breathing tail (without colliding into next sentence)
+    snapped_start = max(0.0, float(words_all[best_start]["start"]) - 0.08)
+    snapped_end = float(words_all[best_end]["end"]) + 0.35
+    if best_end + 1 < n:
+        next_w_start = float(words_all[best_end + 1]["start"])
+        snapped_end = min(snapped_end, max(float(words_all[best_end]["end"]) + 0.12, next_w_start - 0.04))
+    if (snapped_end - snapped_start) > max_len:
+        snapped_end = snapped_start + max_len
+    return round(snapped_start, 2), round(snapped_end, 2)
+
+
+def _normalize_spoken_token(tok: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (tok or "").lower())
+
+
+def _find_spoken_timestamp_in_clip(
+    phrase: str,
+    clip_words: list[dict[str, Any]],
+    c_start: float,
+) -> float | None:
+    """
+    Search `clip_words` (words actually spoken inside THIS clip) for a verbatim/numeric match
+    to `phrase`. Returns clip-relative trigger timestamp (0.20s before spoken), or None if NOT spoken.
+    """
+    if not phrase or not clip_words:
+        return None
+    raw_tokens = re.findall(r"[A-Za-z0-9$%]+", phrase)
+    sig_nums = [re.sub(r"[^0-9]", "", t) for t in raw_tokens if any(ch.isdigit() for ch in t)]
+    sig_nums = [n for n in sig_nums if n]
+    sig_words = [
+        _normalize_spoken_token(t)
+        for t in raw_tokens
+        if not any(ch.isdigit() for ch in t) and len(_normalize_spoken_token(t)) >= 3 and _normalize_spoken_token(t) not in _CUE_STOPWORDS
+    ]
+    if not sig_nums and not sig_words:
+        return None
+
+    norm_clip = [_normalize_spoken_token(str(w.get("word") or "")) for w in clip_words]
+
+    # 1) If the badge contains a number (e.g. '40', '35 Years', '$10M', '12th Round'), the number MUST appear spoken!
+    if sig_nums:
+        # Map common number words -> digits so 'forty' matches '40', 'twelve' matches '12', etc.
+        _WORD_NUMS = {
+            "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
+            "six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10", "eleven": "11",
+            "twelve": "12", "twelfth": "12", "thirteen": "13", "fourteen": "14", "fifteen": "15",
+            "sixteen": "16", "seventeen": "17", "eighteen": "18", "nineteen": "19", "twenty": "20",
+            "thirty": "30", "forty": "40", "fortieth": "40", "fifty": "50", "sixty": "60",
+            "seventy": "70", "eighty": "80", "ninety": "90", "hundred": "100", "thousand": "1000",
+            "million": "1000000", "billion": "1000000000",
+        }
+        target_num = sig_nums[0]
+        for idx, nw in enumerate(norm_clip):
+            dig = re.sub(r"[^0-9]", "", nw) or _WORD_NUMS.get(nw, "")
+            # Also handle compound spoken numbers like 'thirty' + 'five' -> '35'
+            if not dig and idx + 1 < len(norm_clip):
+                pass
+            if dig == target_num or (len(target_num) >= 2 and target_num in dig):
+                rel_t = max(0.3, round((float(clip_words[idx]["start"]) - c_start) - 0.20, 2))
+                return rel_t
+            # Compound tens + ones (e.g. 'thirty' + 'five' == '35')
+            if nw in ("twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety") and idx + 1 < len(norm_clip):
+                d1 = int(_WORD_NUMS[nw])
+                d2_str = _WORD_NUMS.get(norm_clip[idx + 1], "")
+                if d2_str.isdigit() and int(d2_str) < 10 and str(d1 + int(d2_str)) == target_num:
+                    rel_t = max(0.3, round((float(clip_words[idx]["start"]) - c_start) - 0.20, 2))
+                    return rel_t
+        return None
+
+    # 2) For name/entity/phrase badges (e.g. 'George Foreman', 'Louis Theroux', 'Amazon'):
+    # Require at least one distinctive word (and if 2+ words like First Last, prefer matching the surname/both!)
+    if len(sig_words) >= 2:
+        # First try matching consecutive or nearby pair within 4 words
+        for idx, nw in enumerate(norm_clip):
+            if nw == sig_words[0] or (len(sig_words[0]) >= 5 and sig_words[0] in nw):
+                window = norm_clip[max(0, idx - 2) : min(len(norm_clip), idx + 5)]
+                if any(w2 == sig_words[1] or (len(sig_words[1]) >= 5 and sig_words[1] in w2) for w2 in window):
+                    return max(0.3, round((float(clip_words[idx]["start"]) - c_start) - 0.20, 2))
+        # Otherwise require the more specific (typically last/longest) name token to appear verbatim
+        key_tok = max(sig_words, key=len)
+        if len(key_tok) >= 5:
+            for idx, nw in enumerate(norm_clip):
+                if nw == key_tok or key_tok in nw:
+                    return max(0.3, round((float(clip_words[idx]["start"]) - c_start) - 0.20, 2))
+        return None
+
+    key_tok = sig_words[0]
+    if len(key_tok) < 4:
+        return None
+    for idx, nw in enumerate(norm_clip):
+        if nw == key_tok or (len(key_tok) >= 5 and key_tok in nw):
+            return max(0.3, round((float(clip_words[idx]["start"]) - c_start) - 0.20, 2))
+    return None
+
+
+def _ground_cues_to_clip_words(
+    item: dict[str, Any],
+    clip_words: list[dict[str, Any]],
+    c_start: float,
+    dur: float,
+) -> None:
+    """
+    Strictly ground `popup_cues` and `stat_callouts` to words ACTUALLY spoken in this clip.
+    - Drops any card whose name/number never appears in the clip transcript (e.g. pulled from episode description).
+    - Re-anchors `at_sec` to 0.20s before the exact Whisper word timestamp (never 15–28s early!).
+    """
+    if not clip_words:
+        return
+
+    grounded_stats: list[dict[str, Any]] = []
+    for sc in (item.get("stat_callouts") or []):
+        st_text = str(sc.get("text") or "").strip()
+        st_sub = str(sc.get("subtext") or "").strip()
+        t_match = _find_spoken_timestamp_in_clip(st_text, clip_words, c_start)
+        if t_match is None and st_sub:
+            t_match = _find_spoken_timestamp_in_clip(f"{st_text} {st_sub}", clip_words, c_start)
+        if t_match is not None and 0.3 <= t_match <= max(0.5, dur - 1.0):
+            sc_copy = dict(sc)
+            sc_copy["at_sec"] = t_match
+            grounded_stats.append(sc_copy)
+    item["stat_callouts"] = grounded_stats[:3]
+
+    grounded_popups: list[dict[str, Any]] = []
+    for pp in (item.get("popup_cues") or []):
+        label = str(pp.get("label") or "").strip()
+        t_match = _find_spoken_timestamp_in_clip(label, clip_words, c_start)
+        if t_match is not None and 0.3 <= t_match <= max(0.5, dur - 1.0):
+            pp_copy = dict(pp)
+            pp_copy["at_sec"] = t_match
+            grounded_popups.append(pp_copy)
+    item["popup_cues"] = grounded_popups[:2]
 
 
 def _chunk_segments(
@@ -1007,6 +1363,7 @@ def plan_viral_clips(
         )
     )
 
+    spk_ctx = extract_speaker_context(video_title=video_title, channel_name=str(rules.get("creator_name") or ""))
     for chunk_idx, chunk in enumerate(chunks):
         if on_progress:
             pct = (chunk_idx / max(1, len(chunks))) * 95.0
@@ -1041,7 +1398,10 @@ def plan_viral_clips(
                 "STRICT QUALITY & STORY-ARC RULES:\n"
                 f"- DURATION: Strictly {min_len} to {max_len} seconds (25–55s sweet spot; never > 58s).\n"
                 "- COMPLETE MINI-STORY ARC: Every clip MUST have (a) 0–3s Instant Hook -> (b) Value/Tension -> (c) Clean Payoff or Looping End.\n"
-                "- NEVER cut mid-sentence, NEVER start with 'Hey guys', 'Welcome back', 'So yeah', 'Um', or slow greetings.\n"
+                "- NEVER cut mid-sentence (never end on 'are like', 'and', 'but', 'because', or a trailing question with no answer).\n"
+                "- NEVER start with 'Hey guys', 'Welcome back', 'So yeah', 'Um', or ambiguous cold-open pronouns ('They\\'ve always been there', 'And it...', 'It was...') with no clear subject.\n"
+                "- CAP HOST/INTERVIEWER QUESTIONS TO <= 6 SECONDS MAX: Never spend 15–22 seconds on the host asking a setup question! Prefer starting directly on the guest's answer (or at most a tight 3–6s question right before the guest speaks).\n"
+                "- AVOID DATED PROMO READS: Skip sponsor plugs, Netflix/event broadcast date promos, or future-tense hype for events that have already passed.\n"
                 "- STRICT QUALITY SCORE (`viral_score_10` from 1.0 to 10.0, and `viral_score = viral_score_10 * 10`): Be honest and harsh — clips scoring below 7.0 are AUTO-SKIPPED! Return empty clips list if this chunk has no 7+/10 moments.\n"
                 + (f"- USER FOCUS INSTRUCTION (HIGHEST PRIORITY): {manual_focus}\n" if manual_focus else "")
                 + (
@@ -1058,15 +1418,17 @@ def plan_viral_clips(
                 )
                 + "- MULTI-SEGMENT STITCHING (OPTIONAL): If a great story has a boring 8–15s tangent in the middle, you MAY return 2 tight `sub_segments` (e.g. setup + punchline, combined duration within limits) and we will stitch them seamlessly with a 150ms crossfade/whoosh! Otherwise leave `sub_segments` empty.\n"
                 + "- REQUIRED PER-CLIP OUTPUT FIELDS:\n"
-                "  * `hook_banner_text`: Punchy 3–6 word title shown at top for the first 3.5s (e.g. 'How He Made $10M', 'Why 99% Stay Broke').\n"
+                "  * `hook_banner_text`: Punchy 3–6 word title shown at top for the first 3s (e.g. 'How He Made $10M', 'Why 99% Stay Broke').\n"
                 "  * `emphasis_words`: 4–10 exact spoken power words or numbers from THIS clip to highlight larger & bolder in subtitles.\n"
-                "  * `stat_callouts`: Optional 1–3 crisp stat badges (e.g. text='$10M', '99%', '3 Steps' + relative `at_sec`) whenever the speaker drops a memorable number or framework step.\n"
+                "  * `stat_callouts`: Optional 1–3 crisp stat badges (e.g. text='$10M', '99%', '3 Steps' + exact relative `at_sec`) ONLY for numbers/stats ACTUALLY spoken verbatim inside THIS clip's transcript (NEVER pull names/stats from the episode title/description!).\n"
+                "  * `popup_cues`: Optional 1–2 entity/brand badges ONLY when the speaker explicitly says that name/brand inside THIS clip's transcript, with `at_sec` set to the exact second they say it.\n"
                 "  * `depth_beats`: Optional 1–2 massive 'Text Behind Speaker' beats (2.2–3.2s each): Beat 1 opening hook at `at_sec=0.2` (2–3 ultra-short punchy words like '99% FAIL', '$10M SECRET', 'STOP WAITING', color_style='white'); Beat 2 mid-clip climax/stat (1–2 words or big number like 'DISCIPLINE', '$500K', 'NO EXCUSES', color_style='accent').\n"
                 "  * `zoom_beats`: 3–6 relative timestamps (seconds from clip start, roughly every 5–7s on key punchlines/emphasis) for smooth punch-in zooms & SFX.\n"
-                "  * `broll_cues`: 1–2 short 2–3 word stock search keywords + relative timestamps (2.5s each) for visual variety.\n"
-                + _human_metadata_rules_block(resolved_preset_key or "podcast")
+                "  * `broll_cues`: Only for `viral` mode (`curiosity`/`value`), 1–2 concrete visual nouns actually spoken in the clip (leave EMPTY for `story`, `clean_pro`, and `raw` modes!).\n"
+                + _human_metadata_rules_block(resolved_preset_key or "podcast", speaker_context=spk_ctx)
                 + f"{music_instruction}\n\n"
-                f"TRANSCRIPT:\n{chunk_text}"
+                + (f"SOURCE VIDEO / SPEAKERS: {spk_ctx}\n\n" if spk_ctx else "")
+                + f"TRANSCRIPT:\n{chunk_text}"
             )
         else:
             prompt = (
@@ -1110,9 +1472,10 @@ def plan_viral_clips(
                 )
                 + f"{zoom_instruction}\n"
                 f"{broll_instruction}\n"
-                f"{_human_metadata_rules_block('podcast')}"
+                f"{_human_metadata_rules_block('podcast', speaker_context=spk_ctx)}"
                 f"{music_instruction}\n\n"
-                f"TRANSCRIPT:\n{chunk_text}"
+                + (f"SOURCE VIDEO / SPEAKERS: {spk_ctx}\n\n" if spk_ctx else "")
+                + f"TRANSCRIPT:\n{chunk_text}"
             )
 
         response = generate_content_with_fallback(
@@ -1160,20 +1523,15 @@ def plan_viral_clips(
                         ]
                         c_start, c_end = s0, e1
 
-            # Snap start/end cleanly to word boundaries (when single continuous segment)
+            # Snap start/end strictly to complete sentence boundaries (no mid-sentence starts or cut-off endings!)
             if not valid_subs and words_all:
-                in_words = [w for w in words_all if float(w["end"]) > c_start and float(w["start"]) < c_end]
-                if in_words:
-                    _LEADING_FILLERS = {"um", "uh", "uhh", "umm", "erm", "ah", "so", "well", "yeah", "like"}
-                    first_idx = 0
-                    while first_idx < min(3, len(in_words) - 4):
-                        tok = str(in_words[first_idx].get("word") or "").strip(".,!?;:\"' ").lower()
-                        if tok in _LEADING_FILLERS and (float(in_words[-1]["end"]) - float(in_words[first_idx + 1]["start"])) >= min_len:
-                            first_idx += 1
-                        else:
-                            break
-                    c_start = max(0.0, float(in_words[first_idx]["start"]) - 0.10)
-                    c_end = float(in_words[-1]["end"]) + 0.35
+                c_start, c_end = _snap_clip_to_sentence_boundaries(
+                    words_all,
+                    c_start,
+                    c_end,
+                    min_len=min_len,
+                    max_len=min(58.8, max(max_len + 4.0, 58.6)),
+                )
             if valid_subs:
                 dur = round(sum(seg["end_sec"] - seg["start_sec"] for seg in valid_subs), 2)
             else:
@@ -1193,8 +1551,18 @@ def plan_viral_clips(
                     "duration_sec": float(sc.get("duration_sec", 2.0)),
                 }
                 for sc in (item.get("stat_callouts") or [])
-                if str(sc.get("text") or "").strip() and 0.5 <= float(sc.get("at_sec", 0.0)) <= (dur - 1.0)
+                if str(sc.get("text") or "").strip() and 0.3 <= float(sc.get("at_sec", 0.0)) <= (dur - 0.8)
             ][:3]
+            # Ground ALL pop-up cards & stat callouts strictly to words spoken in THIS clip (never episode desc!)
+            if words_all:
+                if valid_subs:
+                    cw_for_ground = [
+                        w for w in words_all
+                        if any(float(w["end"]) > seg["start_sec"] and float(w["start"]) < seg["end_sec"] for seg in valid_subs)
+                    ]
+                else:
+                    cw_for_ground = [w for w in words_all if float(w["end"]) > c_start and float(w["start"]) < c_end]
+                _ground_cues_to_clip_words(item, cw_for_ground, c_start, dur)
             # Normalize viral_score_10 (1..10) & viral_score (0..100) and auto-skip low-scoring clips (< 7.0) in Growth Mode
             raw_v10 = float(item.get("viral_score_10") or 0.0)
             raw_v100 = float(item.get("viral_score") or 0.0)
@@ -1415,6 +1783,14 @@ def plan_viral_clips(
                 cs, ce = float(c_item["start_sec"]), float(c_item["end_sec"])
                 raw_cw = [w for w in words_all if float(w["end"]) > cs and float(w["start"]) < ce]
             if raw_cw:
-                c_item["proofread_words"] = proofread_clip_words(raw_cw, video_title=video_title)
+                pr_words = proofread_clip_words(raw_cw, video_title=video_title)
+                c_item["proofread_words"] = pr_words
+                # Re-ground stat_callouts & popup_cues against proofread words (e.g. '14' -> '40'!)
+                _ground_cues_to_clip_words(
+                    c_item,
+                    pr_words,
+                    float(c_item["start_sec"]),
+                    float(c_item.get("duration_sec") or 30.0),
+                )
 
     return deduped

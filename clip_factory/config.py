@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     enable_jump_cuts: bool = True  # Dead-air jump-cut tightening (>0.40s pauses trimmed to 0.08s buffer)
     enable_depth_layer: bool = True  # Cinema "Text Behind Speaker" depth compositing on key beats
     depth_model: str = "mediapipe"  # mediapipe | rvm_onnx
+    enable_floating_emojis: bool = False  # Keep False by default so floating icons never hit faces/captions
+    censor_heavy_profanity: bool = True  # Auto-mute heavy profanity (250ms dip) + mask in .ass captions
     growth_speed_factor: float = 1.0  # Optional subtle speed boost (e.g. 1.02) in Channel Growth Mode
     music_duck_threshold_db: float = -22.0
     music_volume_db: float = -24.0

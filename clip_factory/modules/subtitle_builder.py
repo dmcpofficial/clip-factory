@@ -1,10 +1,89 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 from config import settings
+
+
+# Heavy profanity guard for Shorts/TikTok distribution safety (F-word, S-word & severe slurs)
+_HEAVY_PROFANITY_RE = re.compile(
+    r"(?i)^([^A-Za-z]*)(motherfuck\w*|fuck\w*|bullshit\w*|shit\w*|cunt\w*)([^A-Za-z]*)$"
+)
+
+# Pure spoken hesitation fillers dropped from burned captions
+_SPOKEN_FILLER_DROP = {"um", "uh", "uhh", "umm", "erm", "er", "uhm"}
+# Casual filler words that should NEVER receive bright accent highlight / pop-scale
+_NO_HIGHLIGHT_FILLERS = {"like", "um", "uh", "uhh", "umm", "erm"}
+
+
+def is_heavy_profanity(token: str) -> bool:
+    return bool(_HEAVY_PROFANITY_RE.match((token or "").strip()))
+
+
+def mask_profanity_token(token: str) -> str:
+    """Mask heavy profanity while keeping readability & punctuation (e.g. 'fucking,' -> 'f***ing,', 'shit' -> 'sh*t')."""
+    m = _HEAVY_PROFANITY_RE.match((token or "").strip())
+    if not m:
+        return token
+    pre, core, post = m.group(1), m.group(2), m.group(3)
+    low = core.lower()
+    if low.startswith("motherfuck"):
+        suffix = core[10:]
+        masked = f"{core[0]}***{suffix}"
+    elif low.startswith("fuck"):
+        suffix = core[4:]
+        masked = f"{core[0]}***{suffix}"
+    elif low.startswith("bullshit"):
+        suffix = core[8:]
+        masked = f"{core[:6]}*{core[7]}{suffix}"
+    elif low.startswith("shit"):
+        suffix = core[4:]
+        masked = f"{core[:2]}*{core[3]}{suffix}"
+    elif low.startswith("cunt"):
+        suffix = core[4:]
+        masked = f"{core[0]}***{suffix}"
+    else:
+        masked = f"{core[0]}***"
+    return f"{pre}{masked}{post}"
+
+
+def find_profanity_mute_windows(
+    words: list[dict[str, Any]],
+    min_mute_sec: float = 0.25,
+) -> list[tuple[float, float]]:
+    """
+    Return merged (start_sec, end_sec) mute windows (>= 250ms each) for heavy profanity tokens
+    so FFmpeg can cleanly dip/mute them in the audio track without throttling Shorts/TikTok reach.
+    """
+    raw: list[tuple[float, float]] = []
+    for w in words or []:
+        if not is_heavy_profanity(str(w.get("word") or "")):
+            continue
+        ws = float(w.get("start", 0.0))
+        we = float(w.get("end", ws + 0.20))
+        dur = we - ws
+        if dur < min_mute_sec:
+            pad = (min_mute_sec - dur) / 2.0
+            ws = max(0.0, ws - pad)
+            we = we + pad
+        else:
+            ws = max(0.0, ws - 0.03)
+            we = we + 0.03
+        raw.append((round(ws, 3), round(we, 3)))
+    if not raw:
+        return []
+    raw.sort()
+    merged: list[tuple[float, float]] = [raw[0]]
+    for s, e in raw[1:]:
+        ps, pe = merged[-1]
+        if s <= pe + 0.08:
+            merged[-1] = (ps, max(pe, e))
+        else:
+            merged.append((s, e))
+    return merged
 
 
 def _format_ass_time(seconds: float) -> str:
@@ -322,6 +401,8 @@ def build_animated_ass(
     trim_start_offset: float = 0.0,
     trim_max_dur: float | None = None,
     out_rendered_words: list[dict[str, Any]] | None = None,
+    out_profanity_windows: list[tuple[float, float]] | None = None,
+    lift_margin_v: int | None = None,
 ) -> Path:
     """
     Generate a word-level animated .ass subtitle file with strict YouTube Shorts & TikTok safe zones:
@@ -357,6 +438,8 @@ def build_animated_ass(
             preset = "clean_podcast"
         elif "editorial" in raw_preset:
             preset = "editorial_minimal"
+    if lift_margin_v is not None and int(lift_margin_v) > margin_v:
+        margin_v = int(lift_margin_v)
 
     # Normalized emphasis word set from Gemini (`emphasis_words` pop larger & bolder!)
     emphasis_set = {
@@ -432,15 +515,43 @@ def build_animated_ass(
         raw_tok = str(w["word"]).strip()
         if not raw_tok:
             continue
+        bare_low = re.sub(r"[^a-zA-Z0-9'-]", "", raw_tok).lower()
+        # Drop pure spoken hesitation fillers ("um", "uh", "erm") from burned captions
+        if bare_low in _SPOKEN_FILLER_DROP:
+            continue
+        # Deduplicate consecutive identical words & hyphenated overlap tokens (e.g. "dog-eat-dog" + "dog")
+        if clip_words:
+            prev_clean = re.sub(r"[^a-zA-Z0-9'-]", "", str(clip_words[-1]["word"])).lower()
+            prev_tail = prev_clean.split("-")[-1] if "-" in prev_clean else prev_clean
+            if bare_low and (bare_low == prev_clean or ("-" in prev_clean and bare_low == prev_tail)) and (rel_start - float(clip_words[-1]["end"])) <= 0.45:
+                clip_words[-1]["end"] = max(float(clip_words[-1]["end"]), rel_end)
+                if out_rendered_words:
+                    out_rendered_words[-1]["end"] = round(clip_words[-1]["end"], 3)
+                continue
+        censor_on = bool(getattr(settings, "censor_heavy_profanity", True))
+        if censor_on and is_heavy_profanity(raw_tok):
+            if out_profanity_windows is not None:
+                ws_m, we_m = rel_start, rel_end
+                if (we_m - ws_m) < 0.25:
+                    pad_m = (0.25 - (we_m - ws_m)) / 2.0
+                    ws_m = max(0.0, ws_m - pad_m)
+                    we_m = we_m + pad_m
+                else:
+                    ws_m = max(0.0, ws_m - 0.03)
+                    we_m = we_m + 0.03
+                out_profanity_windows.append((round(ws_m, 3), round(we_m, 3)))
+            display_tok = mask_profanity_token(raw_tok)
+        else:
+            display_tok = raw_tok
         if out_rendered_words is not None:
             out_rendered_words.append({
-                "word": raw_tok,
+                "word": display_tok,
                 "start": round(rel_start, 3),
                 "end": round(rel_end, 3),
             })
         clip_words.append(
             {
-                "word": raw_tok.upper() if use_uppercase else raw_tok,
+                "word": display_tok.upper() if use_uppercase else display_tok,
                 "start": rel_start,
                 "end": rel_end,
             }
@@ -510,21 +621,25 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     )
                 )
                 if idx == active_idx:
-                    if is_emphasis:
-                        word_color = highlight_color_bgr
-                        pop_scale = 124 if cp_key == "hype" else 122
-                    elif accent_color_hex:
-                        word_color = highlight_color_bgr
-                        pop_scale = 114 if cp_key == "hype" else 112
-                    elif preset == "clean_podcast":
-                        word_color, pop_scale = highlight_color_bgr, 106
-                    elif preset == "editorial_minimal":
-                        word_color, pop_scale = "&H00FFFFFF&", 104
+                    if clean_tok.lower() in _NO_HIGHLIGHT_FILLERS:
+                        # Never highlight casual spoken filler words like "like" in bright yellow/accent
+                        rendered_tokens.append(safe_word)
                     else:
-                        word_color, pop_scale = _classify_word_color(item["word"].upper(), highlight_color_bgr)
-                    rendered_tokens.append(
-                        f"{{\\c{word_color}\\b1\\fscx{pop_scale}\\fscy{pop_scale}}}{safe_word}{{\\c{base_color_bgr}\\fscx100\\fscy100}}"
-                    )
+                        if is_emphasis:
+                            word_color = highlight_color_bgr
+                            pop_scale = 124 if cp_key == "hype" else 122
+                        elif accent_color_hex:
+                            word_color = highlight_color_bgr
+                            pop_scale = 114 if cp_key == "hype" else 112
+                        elif preset == "clean_podcast":
+                            word_color, pop_scale = highlight_color_bgr, 106
+                        elif preset == "editorial_minimal":
+                            word_color, pop_scale = "&H00FFFFFF&", 104
+                        else:
+                            word_color, pop_scale = _classify_word_color(item["word"].upper(), highlight_color_bgr)
+                        rendered_tokens.append(
+                            f"{{\\c{word_color}\\b1\\fscx{pop_scale}\\fscy{pop_scale}}}{safe_word}{{\\c{base_color_bgr}\\fscx100\\fscy100}}"
+                        )
                 elif is_emphasis:
                     em_idle = 110 if cp_key == "hype" else 108
                     rendered_tokens.append(

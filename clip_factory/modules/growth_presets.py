@@ -181,6 +181,7 @@ MODE_PROFILES: dict[str, dict[str, Any]] = {
         "zoom_style": "punch_in",
         "auto_zoom_interval": 6.0,
         "enable_broll": True,
+        "enable_emojis": False,
         "enable_sfx": True,
         "max_sfx": 5,
         "enable_depth_layer": True,
@@ -202,6 +203,7 @@ MODE_PROFILES: dict[str, dict[str, Any]] = {
         "zoom_style": "slow_push",
         "auto_zoom_interval": 11.0,
         "enable_broll": False,      # Skip B-roll for crisp broadcast polish
+        "enable_emojis": False,
         "enable_sfx": True,
         "max_sfx": 2,
         "enable_depth_layer": True,
@@ -216,13 +218,14 @@ MODE_PROFILES: dict[str, dict[str, Any]] = {
         "enable_jump_cuts": False,  # Preserve dramatic timing & pauses
         "jump_cut_gap_sec": 99.0,
         "keep_pause_sec": 0.20,
-        "enable_hook_banner": False,
-        "hook_banner_sec": 0.0,
+        "enable_hook_banner": True,
+        "hook_banner_sec": 2.8,
         "enable_zooms": True,
         "max_zoom": 1.07,
         "zoom_style": "slow_push",  # Slow cinematic push-in on climax lines
         "auto_zoom_interval": 10.0,
-        "enable_broll": True,
+        "enable_broll": False,      # Never break emotional storytelling with stock B-roll
+        "enable_emojis": False,     # Never drop floating emojis onto emotional story frames
         "enable_sfx": True,
         "max_sfx": 2,
         "enable_depth_layer": True,
@@ -244,6 +247,7 @@ MODE_PROFILES: dict[str, dict[str, Any]] = {
         "zoom_style": "none",
         "auto_zoom_interval": 0.0,
         "enable_broll": False,        # No B-roll
+        "enable_emojis": False,       # No floating emojis
         "enable_sfx": False,          # No heavy SFX
         "max_sfx": 0,
         "enable_depth_layer": False,

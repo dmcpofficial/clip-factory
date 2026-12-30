@@ -655,6 +655,8 @@ def _download_ytdlp(
     title = "source_video"
     for idx, ydl_opts in enumerate(attempts):
         try:
+            if on_progress:
+                on_progress(1.0, "Fetching YouTube formats & metadata...")
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(url, download=True)
                 title = str(info.get("title") or info.get("id") or "source_video")
@@ -677,6 +679,159 @@ def _download_ytdlp(
     else:
         if last_exc:
             raise last_exc
+
+
+def download_clip_slice(
+    url: str,
+    clip_id: int,
+    start_sec: float,
+    end_sec: float,
+    on_progress: Callable[[float, str], None] | None = None,
+    should_abort: Callable[[], bool] | None = None,
+) -> tuple[Path, float]:
+    """
+    Download ONLY the exact [start_sec - 2s, end_sec + 2s] slice of a YouTube/web video
+    via yt-dlp download_ranges (takes ~3-5s and ~15 MB instead of re-downloading a 2-hour video!).
+    Returns (slice_mp4_path, slice_offset_sec).
+    """
+    import yt_dlp
+    from yt_dlp.utils import download_range_func
+
+    settings.ensure_directories()
+    slice_start = max(0.0, float(start_sec) - 2.0)
+    slice_end = float(end_sec) + 2.5
+    out_base = settings.raw_videos_dir / f"slice_clip_{clip_id}"
+    for stale in settings.raw_videos_dir.glob(f"slice_clip_{clip_id}.*"):
+        stale.unlink(missing_ok=True)
+
+    def _progress_hook(d: dict[str, Any]) -> None:
+        if should_abort and should_abort():
+            raise DownloadPausedError("Slice download aborted")
+        if on_progress and d.get("status") == "downloading":
+            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+            downloaded = d.get("downloaded_bytes") or 0
+            pct = (downloaded / total * 100.0) if total > 0 else 50.0
+            on_progress(min(99.0, pct), f"Downloading clip slice ({downloaded / 1048576:.1f} MB)...")
+
+    ydl_opts: dict[str, Any] = {
+        "format": "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b",
+        "merge_output_format": "mp4",
+        "outtmpl": str(out_base) + ".%(ext)s",
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "retries": 4,
+        "fragment_retries": 4,
+        "download_ranges": download_range_func(None, [(slice_start, slice_end)]),
+        "force_keyframes_at_cuts": True,
+        "progress_hooks": [_progress_hook],
+    }
+
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        info = ydl.extract_info(url, download=True)
+        filename = Path(ydl.prepare_filename(info))
+        mp4_candidate = filename.with_suffix(".mp4")
+        if mp4_candidate.exists() and mp4_candidate.stat().st_size > 10_000:
+            return mp4_candidate, slice_start
+        if filename.exists() and filename.stat().st_size > 10_000:
+            return filename, slice_start
+
+    for cand in settings.raw_videos_dir.glob(f"slice_clip_{clip_id}.*"):
+        if cand.stat().st_size > 10_000:
+            return cand, slice_start
+    raise RuntimeError(f"Failed to download clip slice for clip #{clip_id}")
+
+
+def probe_url_download_size(raw_input: str) -> dict[str, Any]:
+    """
+    Fast metadata-only preflight check (download=False) for Quick Clip confirmation:
+    Returns title, duration_sec, estimated download size in MB, and whether a local video
+    or saved transcript already exists (so the user knows before downloading!).
+    """
+    u = (raw_input or "").strip().strip('"').strip("'")
+    if not u:
+        return {"url": "", "error": "Empty URL"}
+
+    # Local file path
+    local_p = Path(u)
+    if local_p.exists() and local_p.is_file():
+        size_mb = round(local_p.stat().st_size / (1024 * 1024), 1)
+        dur = 0.0
+        try:
+            dur = float(probe_video_metadata(local_p).get("duration_sec") or 0.0)
+        except Exception:
+            pass
+        return {
+            "url": u,
+            "title": local_p.name,
+            "duration_sec": round(dur, 1),
+            "size_mb": size_mb,
+            "download_mb": 0.0,
+            "is_local": True,
+            "has_cached_video": True,
+            "has_cached_transcript": False,
+            "error": "",
+        }
+
+    # Check local cache & saved media_id transcript first
+    cached_vid = find_cached_media(u)
+    mid = extract_media_id(u) or ""
+    mid_safe = "".join(c for c in mid if c.isalnum() or c in ("_", "-"))[:64] if mid else ""
+    has_tr = bool(mid_safe and (settings.transcripts_dir / f"{mid_safe}.json").exists())
+
+    import yt_dlp
+
+    ydl_opts: dict[str, Any] = {
+        "format": "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b",
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "socket_timeout": 12,
+    }
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(u, download=False)
+        title = str(info.get("title") or info.get("id") or u)
+        dur = float(info.get("duration") or 0.0)
+        total_bytes = 0
+        req_fmts = info.get("requested_formats") or []
+        if req_fmts:
+            for rf in req_fmts:
+                b = rf.get("filesize") or rf.get("filesize_approx") or 0
+                if not b and rf.get("tbr") and dur > 0:
+                    b = int(float(rf["tbr"]) * 1000.0 / 8.0 * dur)
+                total_bytes += int(b or 0)
+        else:
+            b = info.get("filesize") or info.get("filesize_approx") or 0
+            if not b and info.get("tbr") and dur > 0:
+                b = int(float(info["tbr"]) * 1000.0 / 8.0 * dur)
+            total_bytes = int(b or 0)
+        size_mb = round(total_bytes / (1024 * 1024), 1) if total_bytes > 0 else None
+        download_mb = 0.0 if (cached_vid or has_tr) else size_mb
+        return {
+            "url": u,
+            "title": title,
+            "duration_sec": round(dur, 1),
+            "size_mb": size_mb,
+            "download_mb": download_mb,
+            "is_local": False,
+            "has_cached_video": bool(cached_vid),
+            "has_cached_transcript": has_tr,
+            "error": "",
+        }
+    except Exception as exc:
+        return {
+            "url": u,
+            "title": u,
+            "duration_sec": 0.0,
+            "size_mb": None,
+            "download_mb": None,
+            "is_local": False,
+            "has_cached_video": bool(cached_vid),
+            "has_cached_transcript": has_tr,
+            "error": str(exc)[:180],
+        }
 
     candidates = [p for p in target_dir.iterdir() if p.suffix.lower() in VIDEO_EXTENSIONS]
     if not candidates:

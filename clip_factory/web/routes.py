@@ -809,6 +809,31 @@ async def manual_clipper_page(request: Request, queued: int = 0, error: str | No
     return templates.TemplateResponse(request, "manual.html", ctx)
 
 
+@router.post("/api/manual/preflight")
+async def preflight_manual_urls(request: Request):
+    """Fast metadata-only size check before starting a Quick Clip download."""
+    from modules.downloader import probe_url_download_size
+    import shutil as _shutil
+
+    body = await request.json()
+    raw_text = str(body.get("urls_text") or "")
+    lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()][:8]
+    if not lines:
+        return JSONResponse({"items": [], "total_download_mb": 0.0, "free_disk_gb": 0.0})
+
+    results = await asyncio.gather(*(asyncio.to_thread(probe_url_download_size, ln) for ln in lines))
+    total_dl_mb = round(sum(float(r["download_mb"]) for r in results if r.get("download_mb") is not None), 1)
+    try:
+        free_gb = round(_shutil.disk_usage(settings.storage_dir).free / (1024 ** 3), 2)
+    except Exception:
+        free_gb = 0.0
+    return JSONResponse({
+        "items": list(results),
+        "total_download_mb": total_dl_mb,
+        "free_disk_gb": free_gb,
+    })
+
+
 @router.post("/api/manual/clip")
 async def create_manual_clip_job(
     source_urls: str = Form(""),
@@ -914,6 +939,7 @@ async def create_manual_clip_job(
 
 @router.post("/api/manual/sources/{source_id}/retry")
 async def retry_manual_source(source_id: int):
+    render_worker.paused = False
     async with get_db() as db:
         await db.execute(
             "UPDATE source_videos SET status = 'pending', error_message = '' WHERE id = ?",
@@ -922,6 +948,37 @@ async def retry_manual_source(source_id: int):
         await db.commit()
     render_worker.wake()
     await log_job("web", "manual_source_retry", f"Retrying Manual Clipper source #{source_id}", ref_id=source_id)
+    return RedirectResponse(url="/manual", status_code=303)
+
+
+@router.post("/api/manual/sources/{source_id}/stop")
+async def stop_manual_source(source_id: int):
+    render_worker.abort_source(source_id)
+    async with get_db() as db:
+        await db.execute(
+            "UPDATE source_videos SET status = 'stopped', error_message = 'Stopped by user' WHERE id = ?",
+            (source_id,),
+        )
+        await db.execute(
+            "DELETE FROM clips WHERE source_video_id = ? AND status IN ('planned', 'rendering')",
+            (source_id,),
+        )
+        await db.commit()
+    await log_job("web", "manual_source_stop", f"Stopped Manual Clipper source #{source_id}", ref_id=source_id)
+    return RedirectResponse(url="/manual", status_code=303)
+
+
+@router.post("/api/manual/worker/{action}")
+async def control_manual_worker(action: str):
+    if action == "pause":
+        render_worker.paused = True
+        await log_job("web", "worker_pause", "Paused Render Worker from Quick Clip")
+    elif action == "resume":
+        render_worker.paused = False
+        render_worker.wake()
+        await log_job("web", "worker_resume", "Resumed Render Worker from Quick Clip")
+    else:
+        raise HTTPException(status_code=400, detail="Unknown action")
     return RedirectResponse(url="/manual", status_code=303)
 
 
