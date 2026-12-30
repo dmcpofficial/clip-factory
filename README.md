@@ -350,7 +350,8 @@ clip-factory/
     │   └── database.py              # Async DB helpers + safe additive migrations
     ├── modules/
     │   ├── growth_presets.py        # 3-Axis Preset × Mood × Mode engine
-    │   ├── ai_planner.py            # Auto-Analyze, Viral Arc Planner, Subtitle Proofreader
+    │   ├── ai_planner.py            # Auto-Analyze, Viral Arc Planner, Depth Beats, Subtitle Proofreader
+    │   ├── depth_layer.py           # MediaPipe / RVM Depth Layering (Text Behind Speaker) + Geometry Guard
     │   ├── speaker_tracker.py       # Histogram Scene Cuts, YuNet, MediaPipe Lip-Sync, Wide-Frame
     │   ├── video_renderer.py        # 2-Stage GPU NVENC renderer, Stitching, Stat Badges, Fast Re-burn
     │   ├── subtitle_builder.py      # Safe-zone .ass builder + Review Queue subtitle parser
@@ -360,16 +361,18 @@ clip-factory/
     │   ├── doc_parser.py            # Multimodal brief/doc/image parser & CAN/CANNOT auditor
     │   ├── campaign_hunter.py       # Content Rewards scraper & session manager
     │   ├── sample_analyzer.py       # Reference clip style blueprint learner
-    │   ├── storage_cleaner.py       # Safe auto & manual raw download cleanup
+    │   ├── storage_manager.py       # Local Storage Manager (/storage), Low-Disk Guard & Browser Cache Cleaner
+    │   ├── system_monitor.py        # Zero-dependency background CPU, GPU (VRAM/temp) & RAM telemetry
     │   ├── yt_uploader.py           # Isolated Playwright YouTube Studio uploader (Shadow DOM aware)
     │   ├── tiktok_uploader.py       # Isolated Playwright TikTok Studio uploader + Urban VPN US gate
     │   └── cr_submitter.py          # Content Rewards submission helper
     ├── workers/
-    │   ├── render_worker.py         # Single-concurrency download → transcribe → plan → render loop
+    │   ├── render_worker.py         # Single-concurrency download → transcribe → plan → render loop + low-disk guard
     │   └── upload_worker.py         # Single-concurrency spaced upload loop
     └── web/
         ├── routes.py                # FastAPI SSR & JSON API endpoints
-        └── templates/               # Neutral Dark Studio UI (base, manual, review, channels, campaigns, queue)
+        ├── static/                  # Canva Studio Logo & multi-size favicons
+        └── templates/               # Neutral Dark Studio UI (base, manual, review, channels, campaigns, queue, storage)
 ```
 
 ---
@@ -383,13 +386,15 @@ clip-factory/
 
 ---
 
-## Author & Credits
+## About Me & Credits
 
-**Clip Factory Studio** is conceived, architected, and maintained by **Chamod Pasindu** ([`@dmcpofficial`](https://github.com/dmcpofficial)).
+> **Chamod Pasindu** ([`@dmcpofficial`](https://github.com/dmcpofficial)) — Creator & Lead Developer of **Clip Factory Studio**.
+>
+> I build fast, local-first AI media pipelines, GPU-accelerated short-form video tools, and practical multi-channel creator automation systems designed to eliminate repetitive manual editing while keeping full control on your own hardware.
 
-| Role | Contributor | Links |
+| Role | Creator | Profile |
 |---|---|---|
-| **Creator & Lead Maintainer** | **Chamod Pasindu** | [![GitHub](https://img.shields.io/badge/GitHub-@dmcpofficial-18181B?style=flat-square&logo=github&logoColor=white)](https://github.com/dmcpofficial) |
+| **Creator & Lead Developer** | **Chamod Pasindu** | [![GitHub](https://img.shields.io/badge/GitHub-@dmcpofficial-18181B?style=flat-square&logo=github&logoColor=white)](https://github.com/dmcpofficial) |
 
 ### Powered By Open-Source & AI Technologies
 - **Transcription:** [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (CUDA)

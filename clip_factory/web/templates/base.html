@@ -525,7 +525,7 @@
       </div>
 
       <!-- Subtle Sidebar Footer -->
-      <div class="px-3.5 py-2.5 border-t border-[#27272A] space-y-1">
+      <div class="px-3.5 py-2.5 border-t border-[#27272A] space-y-1.5">
         <div class="text-[11px] text-[#71717A] flex items-center justify-between">
           <span class="font-mono">NVENC GPU</span>
           <span class="inline-flex items-center gap-1.5 text-[#A1A1AA]">
@@ -533,12 +533,15 @@
             Local
           </span>
         </div>
-        <div class="text-[10px] text-[#52525B] flex items-center justify-between">
-          <span>Created by</span>
+        <div class="text-[10px] text-[#52525B] flex items-center justify-between gap-1.5">
           <a href="https://github.com/dmcpofficial" target="_blank" rel="noopener noreferrer"
-             class="text-[#A1A1AA] hover:text-[#FAFAFA] font-medium transition-colors">
+             class="text-[#A1A1AA] hover:text-[#FAFAFA] font-medium truncate transition-colors" title="Chamod Pasindu (@dmcpofficial)">
             Chamod Pasindu
           </a>
+          <button type="button" onclick="cfToggleAboutModal(true)"
+                  class="px-1.5 py-0.5 rounded border border-[#27272A] bg-[#111113] hover:bg-[#18181B] text-[9px] font-mono text-[#A1A1AA] hover:text-[#FAFAFA] shrink-0">
+            About &amp; Docs
+          </button>
         </div>
       </div>
     </aside>
@@ -674,6 +677,75 @@
   <div id="cf-toast" class="fixed bottom-5 right-5 z-50 hidden items-center gap-2 px-3.5 py-2 rounded-lg border border-[#27272A] bg-[#18181B] text-[#FAFAFA] text-xs font-semibold shadow-2xl">
     <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
     <span id="cf-toast-text">Done</span>
+  </div>
+
+  <!-- Compact About Creator & Quick Studio Docs Modal -->
+  <div id="cf-about-modal" onclick="if(event.target===this) cfToggleAboutModal(false)"
+       class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 p-4">
+    <div class="w-full max-w-lg rounded-xl border border-[#27272A] bg-[#111113] shadow-2xl overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-[#27272A] flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <img src="/static/logo-64.png" alt="Clip Factory Studio" class="h-7 w-7 rounded-lg object-cover" />
+          <div>
+            <h3 class="text-sm font-bold text-[#FAFAFA] leading-tight">Clip Factory Studio</h3>
+            <p class="text-[10px] font-mono text-[#71717A]">v2.0 &bull; Local-First AI Short-Form Video Studio</p>
+          </div>
+        </div>
+        <button type="button" onclick="cfToggleAboutModal(false)"
+                class="w-7 h-7 rounded-md border border-[#27272A] bg-[#18181B] hover:bg-[#27272A] text-[#A1A1AA] hover:text-white text-xs flex items-center justify-center">
+          &#10005;
+        </button>
+      </div>
+
+      <div class="p-5 space-y-4 text-xs">
+        <!-- About the Creator -->
+        <div class="rounded-lg border border-[#27272A] bg-[#09090B] p-3.5 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <div class="text-[10px] font-mono uppercase tracking-wider text-[#818CF8]">About the Creator</div>
+              <div class="text-sm font-bold text-[#FAFAFA] mt-0.5">Chamod Pasindu <span class="font-mono text-xs font-normal text-[#71717A]">(@dmcpofficial)</span></div>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <a href="https://github.com/dmcpofficial" target="_blank" rel="noopener noreferrer"
+                 class="cf-btn cf-btn-xs cf-btn-secondary">GitHub</a>
+              <a href="https://github.com/dmcpofficial/clip-factory" target="_blank" rel="noopener noreferrer"
+                 class="cf-btn cf-btn-xs cf-btn-indigo-soft">Repo &#8599;</a>
+            </div>
+          </div>
+          <p class="text-[11px] text-[#A1A1AA] leading-relaxed">
+            Creator &amp; lead developer of Clip Factory Studio — building fast, privacy-first AI video production tools, GPU-accelerated clipping pipelines, and automated multi-channel creator workflows.
+          </p>
+        </div>
+
+        <!-- Compact Quick Studio Docs -->
+        <div class="space-y-2">
+          <div class="text-[10px] font-mono uppercase tracking-wider text-[#71717A]">Quick Studio Docs</div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+            <div class="rounded-lg border border-[#27272A] bg-[#09090B] p-2.5">
+              <div class="font-semibold text-[#FAFAFA]">Quick Clip (3-Axis Auto)</div>
+              <div class="text-[#71717A] mt-0.5">Paste YouTube URLs or local files; Gemini auto-picks Preset, Mood &amp; Mode per clip.</div>
+            </div>
+            <div class="rounded-lg border border-[#27272A] bg-[#09090B] p-2.5">
+              <div class="font-semibold text-[#FAFAFA]">Depth Layering</div>
+              <div class="text-[#71717A] mt-0.5">MediaPipe segmentation places massive bold titles behind the speaker on clean single shots.</div>
+            </div>
+            <div class="rounded-lg border border-[#27272A] bg-[#09090B] p-2.5">
+              <div class="font-semibold text-[#FAFAFA]">~2s Fast GPU Re-burn</div>
+              <div class="text-[#71717A] mt-0.5">Edit captions, hook banner &amp; &plusmn;0.5s trims in Review Queue without re-transcribing.</div>
+            </div>
+            <div class="rounded-lg border border-[#27272A] bg-[#09090B] p-2.5">
+              <div class="font-semibold text-[#FAFAFA]">Storage &amp; Peak Clock</div>
+              <div class="text-[#71717A] mt-0.5">Lock or Slide the right Peak Clock anytime; manage disk &amp; browser caches in <code>/storage</code>.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="px-5 py-3 border-t border-[#27272A] bg-[#09090B] flex items-center justify-between text-[10px] text-[#71717A]">
+        <span>MIT License &copy; 2026 Chamod Pasindu</span>
+        <button type="button" onclick="cfToggleAboutModal(false)" class="cf-btn cf-btn-xs cf-btn-secondary">Close</button>
+      </div>
+    </div>
   </div>
 
   <!-- Centered Confirmation Modal -->
@@ -1077,9 +1149,17 @@
         window.cfSetPeakOpen(!isOpen);
       };
 
+      window.cfToggleAboutModal = function (open) {
+        const m = document.getElementById('cf-about-modal');
+        if (!m) return;
+        m.classList.toggle('hidden', !open);
+        m.classList.toggle('flex', Boolean(open));
+      };
+
       document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && document.documentElement.dataset.peakOpen === '1') {
-          window.cfSetPeakOpen(false);
+        if (e.key === 'Escape') {
+          if (document.documentElement.dataset.peakOpen === '1') window.cfSetPeakOpen(false);
+          window.cfToggleAboutModal(false);
         }
       });
       syncPeakLockUI();
