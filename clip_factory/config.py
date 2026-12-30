@@ -65,9 +65,13 @@ class Settings(BaseSettings):
     cr_submit_deadline_minutes: int = 30
     auto_submit_to_cr: bool = False  # False = Manual submit assist (safer, avoids submitting wrong URLs)
 
-    # Automatic disk cleanup (keeps transcripts & rendered clips intact)
+    # Automatic disk cleanup & low-disk safety guard (keeps transcripts & active clips intact)
+    min_free_disk_gb: float = 5.0
+    auto_clean_raw_sources: bool = True
+    auto_clean_rejected_days: int = 1
+    auto_clean_uploaded_days: int = 7
     auto_clean_source_after_days: int = 3
-    auto_clean_source_when_rendered: bool = False
+    auto_clean_source_when_rendered: bool = True
 
     # Paths
     @property

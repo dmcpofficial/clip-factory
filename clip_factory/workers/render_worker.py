@@ -19,6 +19,12 @@ from modules.downloader import (
     probe_video_metadata,
 )
 from modules.storage_cleaner import clean_raw_downloads
+from modules.storage_manager import (
+    check_low_disk_guard,
+    clean_raw_sources,
+    get_storage_settings,
+    run_idle_auto_cleanup,
+)
 from modules.transcriber import TranscriptionAbortedError, transcribe_video
 from modules.video_renderer import RenderAbortedError, render_clip
 
@@ -146,18 +152,50 @@ class RenderWorker:
             "active_clip_id": None if self.paused else self.active_clip_id,
         }
 
+    def is_idle(self) -> bool:
+        return (
+            self.progress_stage == "idle"
+            and self.active_source_id is None
+            and self.active_clip_id is None
+            and self.current_task in ("Idle", "Paused")
+        )
+
+    async def _enforce_low_disk_guard(self, operation: str) -> bool:
+        """Pause Render Worker cleanly if free disk space is below MIN_FREE_DISK_GB."""
+        try:
+            is_low, info = await asyncio.to_thread(check_low_disk_guard)
+        except Exception:
+            return False
+        if not is_low:
+            return False
+        self.paused = True
+        self.clear_progress()
+        self.current_task = f"Paused (Low Disk: {info['free_gb']:.1f} GB)"
+        await log_job(
+            "render_worker",
+            "low_disk_guard",
+            (
+                f"Low disk guard paused Render Worker before {operation}: "
+                f"{info['free_gb']:.1f} GB free on {info['drive']} "
+                f"(minimum required: {info['min_free_disk_gb']:.1f} GB). "
+                f"Open Storage Manager (/storage) to free space, then resume."
+            ),
+            level="WARNING",
+        )
+        return True
+
     async def _maybe_run_auto_cleanup(self, force: bool = False) -> None:
         now = time.time()
         if not force and (now - self._last_auto_clean_ts) < 1800.0:
             return
         self._last_auto_clean_ts = now
         try:
-            res = await asyncio.to_thread(clean_raw_downloads, mode="auto")
+            res = await asyncio.to_thread(run_idle_auto_cleanup, render_worker_idle=self.is_idle())
             if res.get("bytes_freed", 0) > 0:
                 await log_job(
                     "render_worker",
                     "auto_cleanup",
-                    f"Auto-cleaned {res['files_deleted']} raw download(s) & {res['clean_caches_deleted']} pre-burn cache(s) ({res['mb_freed']} MB freed; transcripts & clips kept).",
+                    f"Auto-cleanup freed {res['mb_freed']} MB ({res['summary']}; transcripts & active clips kept).",
                 )
         except Exception:
             pass
@@ -204,6 +242,9 @@ class RenderWorker:
                 """,
             )
             if not src:
+                return False
+
+            if await self._enforce_low_disk_guard("download"):
                 return False
 
             src_id = int(src["id"])
@@ -495,6 +536,9 @@ class RenderWorker:
             if not clip:
                 return False
 
+            if await self._enforce_low_disk_guard("render"):
+                return False
+
             clip_id = int(clip["id"])
             await db.execute(
                 "UPDATE clips SET status = 'rendering', error_message = '', updated_at = datetime('now') WHERE id = ?",
@@ -588,8 +632,18 @@ class RenderWorker:
                 await db.commit()
 
             await log_job("render_worker", "render_done", f"Clip #{clip_id} ready for review", ref_id=clip_id)
-            if settings.auto_clean_source_when_rendered:
-                await self._maybe_run_auto_cleanup(force=True)
+            try:
+                st_cfg = await asyncio.to_thread(get_storage_settings)
+                if st_cfg.get("auto_clean_raw_sources"):
+                    r_raw = await asyncio.to_thread(clean_raw_sources, only_completed=True)
+                    if r_raw.get("bytes_freed", 0) > 0:
+                        await log_job(
+                            "render_worker",
+                            "auto_cleanup",
+                            f"Auto-cleaned {r_raw['files_deleted']} completed raw source video(s) ({r_raw['mb_freed']} MB freed; transcripts kept).",
+                        )
+            except Exception:
+                pass
             return True
         except RenderAbortedError:
             was_deleted = (clip_src_id in self._deleted_sources) or (clip_camp_id in self._deleted_campaigns)

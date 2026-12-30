@@ -45,6 +45,18 @@ from modules.doc_parser import audit_campaign_with_gemini, compute_clip_complian
 from modules.downloader import download_brand_assets, extract_media_id, find_campaign_folder_assets
 from modules.sample_analyzer import analyze_sample_video
 from modules.storage_cleaner import clean_raw_downloads, get_storage_stats
+from modules.storage_manager import (
+    clean_playwright_caches,
+    clean_raw_sources,
+    clean_rejected_failed_clips,
+    clean_temp_and_orphans,
+    clean_uploaded_clips,
+    delete_single_file,
+    get_quick_disk_summary,
+    get_storage_settings,
+    save_storage_settings,
+    scan_storage,
+)
 from modules.subtitle_builder import format_words_for_editor, parse_edited_subtitle_lines
 from modules.tiktok_uploader import _find_urban_vpn_popup_url, check_channel_ip_location, open_tiktok_login_browser
 from modules.video_renderer import fast_reburn_clip
@@ -91,6 +103,7 @@ def _base_context(request: Request, active_tab: str) -> dict[str, Any]:
         "upload_status": upload_worker.status_dict(),
         "gemini_configured": bool(settings.gemini_api_key),
         "review_pending_count": _get_review_pending_count(),
+        "disk_summary": get_quick_disk_summary(),
     }
 
 
@@ -1740,6 +1753,133 @@ async def control_worker(worker_name: str, action: str):
     return RedirectResponse(url="/queue", status_code=303)
 
 
+# ---------------------------------------------------------------------------
+# LOCAL STORAGE MANAGER (/storage + /api/storage/*)
+# ---------------------------------------------------------------------------
+@router.get("/storage", response_class=HTMLResponse)
+async def storage_page(
+    request: Request,
+    msg: str | None = None,
+    err: str | None = None,
+):
+    snapshot = await asyncio.to_thread(scan_storage)
+    ctx = _base_context(request, "storage")
+    ctx["storage"] = snapshot
+    ctx["render_idle"] = render_worker.is_idle()
+    ctx["upload_idle"] = upload_worker.is_idle()
+    ctx["msg"] = msg
+    ctx["err"] = err
+    return templates.TemplateResponse(request, "storage.html", ctx)
+
+
+@router.get("/api/storage/scan")
+async def api_storage_scan():
+    snapshot = await asyncio.to_thread(scan_storage)
+    snapshot["render_idle"] = render_worker.is_idle()
+    snapshot["upload_idle"] = upload_worker.is_idle()
+    return JSONResponse(snapshot)
+
+
+@router.post("/api/storage/clean/{action}")
+async def api_storage_clean_action(
+    request: Request,
+    action: str,
+    older_than_days: int | None = Form(default=None),
+):
+    render_idle = render_worker.is_idle()
+    upload_idle = upload_worker.is_idle()
+
+    if action == "raw_sources":
+        res = await asyncio.to_thread(clean_raw_sources, only_completed=True)
+        label = "Raw Source Videos"
+    elif action == "rejected_failed":
+        res = await asyncio.to_thread(clean_rejected_failed_clips, min_age_days=0)
+        label = "Rejected & Failed Clips"
+    elif action == "uploaded":
+        res = await asyncio.to_thread(clean_uploaded_clips, older_than_days=older_than_days)
+        label = f"Uploaded/Submitted Clips (>{res.get('older_than_days', 7)}d)"
+    elif action == "temp_orphans":
+        res = await asyncio.to_thread(clean_temp_and_orphans, render_worker_idle=render_idle)
+        label = "Temp, Pre-Burn & Orphaned Files"
+    elif action == "playwright_cache":
+        res = await asyncio.to_thread(clean_playwright_caches, upload_worker_idle=upload_idle)
+        label = "Playwright Chromium Caches"
+    else:
+        raise HTTPException(status_code=404, detail="Unknown cleanup action")
+
+    wants_json = "application/json" in (request.headers.get("accept") or "").lower()
+    if not res.get("ok"):
+        reason = str(res.get("skipped_reason") or "Cleanup skipped for safety.")
+        await log_job("storage_manager", f"clean_{action}_skipped", f"{label}: {reason}", level="WARNING")
+        if wants_json:
+            return JSONResponse(res, status_code=409)
+        return RedirectResponse(url=f"/storage?err={quote_plus(reason)}", status_code=303)
+
+    files_del = int(res.get("files_deleted", 0))
+    mb_freed = float(res.get("mb_freed", 0.0))
+    freed_fmt = str(res.get("freed_fmt") or f"{mb_freed:.1f} MB")
+    extra_note = f" ({res['skipped_reason']})" if res.get("skipped_reason") else ""
+    summary = f"Cleaned {label}: deleted {files_del} file(s), freed {freed_fmt} ({mb_freed:.1f} MB).{extra_note}"
+    await log_job("storage_manager", f"clean_{action}", summary)
+    if wants_json:
+        return JSONResponse({**res, "message": summary})
+    return RedirectResponse(url=f"/storage?msg={quote_plus(summary)}", status_code=303)
+
+
+@router.post("/api/storage/delete-file")
+async def api_storage_delete_file(
+    request: Request,
+    rel_path: str = Form(...),
+):
+    res = await asyncio.to_thread(
+        delete_single_file,
+        rel_path,
+        render_worker_idle=render_worker.is_idle(),
+        upload_worker_idle=upload_worker.is_idle(),
+    )
+    wants_json = "application/json" in (request.headers.get("accept") or "").lower()
+    if not res.get("ok"):
+        err_msg = str(res.get("error") or "File could not be deleted.")
+        await log_job("storage_manager", "delete_file_blocked", f"Blocked delete ({rel_path}): {err_msg}", level="WARNING")
+        if wants_json:
+            return JSONResponse(res, status_code=400)
+        return RedirectResponse(url=f"/storage?err={quote_plus(err_msg)}", status_code=303)
+
+    summary = f"Deleted {res['name']} — freed {res['freed_fmt']} ({res['mb_freed']:.1f} MB)."
+    await log_job("storage_manager", "delete_file", summary)
+    if wants_json:
+        return JSONResponse({**res, "message": summary})
+    return RedirectResponse(url=f"/storage?msg={quote_plus(summary)}", status_code=303)
+
+
+@router.post("/api/storage/settings")
+async def api_storage_save_settings(
+    min_free_disk_gb: float = Form(5.0),
+    auto_clean_raw_sources: str | None = Form(default=None),
+    auto_clean_rejected_enabled: str | None = Form(default=None),
+    auto_clean_rejected_days: int = Form(1),
+    auto_clean_uploaded_enabled: str | None = Form(default=None),
+    auto_clean_uploaded_days: int = Form(7),
+):
+    saved = await asyncio.to_thread(
+        save_storage_settings,
+        min_free_disk_gb=min_free_disk_gb,
+        auto_clean_raw_sources=bool(auto_clean_raw_sources),
+        auto_clean_rejected_days=auto_clean_rejected_days,
+        auto_clean_uploaded_days=auto_clean_uploaded_days,
+        auto_clean_rejected_enabled=bool(auto_clean_rejected_enabled),
+        auto_clean_uploaded_enabled=bool(auto_clean_uploaded_enabled),
+    )
+    msg = (
+        f"Saved Auto-Cleanup Rules: Min Free Guard {saved['min_free_disk_gb']} GB | "
+        f"Auto-clean raw sources: {'ON' if saved['auto_clean_raw_sources'] else 'OFF'} | "
+        f"Rejected: {saved['auto_clean_rejected_days']}d ({'ON' if saved['auto_clean_rejected_enabled'] else 'OFF'}) | "
+        f"Uploaded: {saved['auto_clean_uploaded_days']}d ({'ON' if saved['auto_clean_uploaded_enabled'] else 'OFF'})."
+    )
+    await log_job("storage_manager", "settings_updated", msg)
+    return RedirectResponse(url=f"/storage?msg={quote_plus(msg)}", status_code=303)
+
+
 @router.get("/api/health")
 async def health_check():
     return JSONResponse(
@@ -1747,6 +1887,7 @@ async def health_check():
             "status": "ok",
             "encoder": detect_video_encoder(),
             "review_pending_count": _get_review_pending_count(),
+            "disk": get_quick_disk_summary(),
             "render_worker": render_worker.status_dict(),
             "upload_worker": upload_worker.status_dict(),
         }

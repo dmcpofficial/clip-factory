@@ -1,0 +1,618 @@
+{% extends "base.html" %}
+{% block content %}
+{% set drv = storage.drive %}
+{% set cats = storage.categories %}
+{% set cfg = storage.settings %}
+
+<div class="space-y-6">
+  <!-- Header Row -->
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h1 class="text-xl font-bold text-[#FAFAFA] tracking-tight">Local Storage Manager</h1>
+      <p class="text-xs text-[#A1A1AA] mt-0.5">
+        Inspect disk usage, safely reclaim gigabytes without touching active jobs or Playwright logins, and configure low-disk protection.
+      </p>
+    </div>
+    <div class="flex items-center gap-2">
+      <span class="text-[11px] font-mono text-[#71717A]">Scanned {{ storage.scanned_at }}</span>
+      <a href="/storage" class="cf-btn cf-btn-secondary cf-btn-sm">
+        <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+        </svg>
+        Refresh Scan
+      </a>
+    </div>
+  </div>
+
+  <!-- Flash Messages -->
+  {% if msg %}
+  <div class="rounded-xl border border-emerald-500/35 bg-emerald-950/25 px-4 py-3 text-xs text-emerald-200 flex items-center justify-between gap-3">
+    <div class="flex items-center gap-2.5">
+      <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+      <span class="font-medium">{{ msg }}</span>
+    </div>
+    <a href="/storage" class="text-emerald-300/70 hover:text-emerald-200 text-xs font-mono">Dismiss</a>
+  </div>
+  {% endif %}
+
+  {% if err %}
+  <div class="rounded-xl border border-rose-500/40 bg-rose-950/25 px-4 py-3 text-xs text-rose-200 flex items-center justify-between gap-3">
+    <div class="flex items-center gap-2.5">
+      <span class="w-2 h-2 rounded-full bg-rose-400 shrink-0"></span>
+      <span class="font-medium">{{ err }}</span>
+    </div>
+    <a href="/storage" class="text-rose-300/70 hover:text-rose-200 text-xs font-mono">Dismiss</a>
+  </div>
+  {% endif %}
+
+  {% if drv.below_guard %}
+  <div class="rounded-xl border border-rose-500/50 bg-rose-950/35 px-4 py-3.5 text-xs text-rose-100 flex flex-wrap items-center justify-between gap-3">
+    <div class="space-y-0.5">
+      <div class="font-bold text-rose-300 uppercase tracking-wide text-[11px] font-mono">Low-Disk Safety Guard Active</div>
+      <div>
+        Free space on <span class="font-mono font-semibold">{{ drv.drive }}</span> is
+        <span class="font-mono font-bold text-rose-200">{{ drv.free_gb }} GB</span> (below your
+        <span class="font-mono font-bold">{{ drv.min_free_disk_gb }} GB</span> safety threshold).
+        Render Worker auto-pauses before downloads/renders until space is reclaimed.
+      </div>
+    </div>
+    <a href="/queue" class="cf-btn cf-btn-danger cf-btn-sm">View Workers</a>
+  </div>
+  {% endif %}
+
+  <!-- Top Hero Card: Local Drive Bar + Reclaimable Counter -->
+  <section class="rounded-xl border border-[#27272A] bg-[#111113] p-5 space-y-4">
+    <div class="flex flex-wrap items-start justify-between gap-4">
+      <div class="space-y-1">
+        <div class="flex items-center gap-2">
+          <span class="px-2 py-0.5 rounded bg-[#18181B] border border-[#27272A] font-mono text-xs font-bold text-[#FAFAFA]">
+            Drive {{ drv.drive }}
+          </span>
+          <span class="text-xs font-medium text-[#A1A1AA]">Project &amp; Storage Volume</span>
+          {% if drv.status_tone == 'critical' %}
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-rose-500/15 text-rose-300 border border-rose-500/35">CRITICAL LOW</span>
+          {% elif drv.status_tone == 'warn' %}
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-500/15 text-amber-300 border border-amber-500/35">LOW SPACE</span>
+          {% else %}
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">HEALTHY</span>
+          {% endif %}
+        </div>
+        <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-xs text-[#A1A1AA] pt-1">
+          <span>Total: <strong class="font-mono text-[#FAFAFA]">{{ drv.total_gb }} GB</strong></span>
+          <span>Used: <strong class="font-mono text-[#E4E4E7]">{{ drv.used_gb }} GB</strong> ({{ drv.used_pct }}%)</span>
+          <span>Clip Factory: <strong class="font-mono text-[#818CF8]">{{ storage.clip_factory_total_fmt }}</strong> ({{ storage.clip_factory_share_pct }}%)</span>
+          <span>
+            Free:
+            <strong class="font-mono {{ 'text-rose-400' if drv.status_tone == 'critical' else ('text-amber-300' if drv.status_tone == 'warn' else 'text-emerald-400') }}">
+              {{ drv.free_gb_exact }} GB
+            </strong>
+          </span>
+        </div>
+      </div>
+
+      <!-- Reclaimable Highlight Box -->
+      <div class="rounded-lg border border-[#27272A] bg-[#09090B] px-4 py-2.5 flex items-center gap-4">
+        <div>
+          <div class="text-[10px] font-mono uppercase tracking-wider text-[#71717A]">Reclaimable Now</div>
+          <div class="text-lg font-mono font-bold {{ 'text-emerald-400' if storage.reclaimable_total_bytes > 0 else 'text-[#A1A1AA]' }}">
+            {{ storage.reclaimable_total_fmt }}
+          </div>
+        </div>
+        <div class="h-8 w-px bg-[#27272A]"></div>
+        <div class="text-[11px] text-[#A1A1AA] leading-snug">
+          <div>Guard: <span class="font-mono text-[#FAFAFA]">{{ cfg.min_free_disk_gb }} GB</span> min</div>
+          <div class="text-[#71717A]">Active &amp; Review files protected</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Stacked Storage Bar: Other Used vs Clip Factory Share vs Free Space -->
+    <div class="space-y-2">
+      <div class="w-full h-3.5 rounded-full bg-[#18181B] border border-[#27272A] overflow-hidden flex">
+        <div class="h-full bg-[#3F3F46] transition-all"
+             style="width: {{ [storage.other_used_pct, 100]|min }}%"
+             title="Other Files on Drive: {{ storage.other_used_gb }} GB ({{ storage.other_used_pct }}%)"></div>
+        <div class="h-full bg-[#6366F1] transition-all"
+             style="width: {{ [storage.clip_factory_share_pct, 100 - storage.other_used_pct]|min if storage.clip_factory_total_bytes > 0 else 0 }}%; min-width: {{ '4px' if storage.clip_factory_total_bytes > 0 else '0px' }}"
+             title="Clip Factory Share: {{ storage.clip_factory_total_fmt }} ({{ storage.clip_factory_share_pct }}%)"></div>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#A1A1AA]">
+        <div class="flex flex-wrap items-center gap-4">
+          <span class="inline-flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-sm bg-[#3F3F46]"></span>
+            Other OS / Apps (<span class="font-mono text-[#E4E4E7]">{{ storage.other_used_gb }} GB</span>)
+          </span>
+          <span class="inline-flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-sm bg-[#6366F1]"></span>
+            Clip Factory (<span class="font-mono text-[#C7D2FE]">{{ storage.clip_factory_total_fmt }}</span>)
+          </span>
+          <span class="inline-flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-sm bg-[#18181B] border border-[#3F3F46]"></span>
+            Free Space (<span class="font-mono text-emerald-400">{{ drv.free_gb_exact }} GB</span>)
+          </span>
+        </div>
+        <span class="font-mono text-[10px] text-[#71717A] truncate max-w-md">{{ drv.path }}</span>
+      </div>
+    </div>
+
+    {% if storage.extra_drives %}
+    <div class="pt-2 border-t border-[#27272A] flex flex-wrap gap-3">
+      {% for ed in storage.extra_drives %}
+      <div class="px-3 py-1.5 rounded-lg bg-[#09090B] border border-[#27272A] text-[11px] flex items-center gap-2.5">
+        <span class="font-mono font-bold text-[#FAFAFA]">Media Drive {{ ed.drive }}</span>
+        <span class="font-mono text-[#A1A1AA]">{{ ed.free_gb }} GB free / {{ ed.total_gb }} GB</span>
+        <span class="font-mono text-[10px] text-[#71717A]">({{ ed.used_pct }}% used)</span>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </section>
+
+  <!-- 6 Storage Category Cards -->
+  <section class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+    <!-- 1. Raw Downloaded Source Videos -->
+    {% set raw = cats.raw_sources %}
+    <div class="rounded-xl border border-[#27272A] bg-[#111113] p-4 flex flex-col justify-between gap-4">
+      <div class="space-y-3">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-[#FAFAFA]">1. Raw Source Videos</h2>
+            <p class="text-[11px] text-[#71717A]">storage/raw_videos (keeps transcripts)</p>
+          </div>
+          <div class="text-right">
+            <div class="font-mono text-base font-bold text-[#FAFAFA]">{{ raw.total_fmt }}</div>
+            <div class="font-mono text-[10px] text-[#71717A]">{{ raw.total_files }} file(s)</div>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2 text-[11px]">
+          <div class="rounded-lg bg-[#09090B] border border-[#27272A] px-2.5 py-2">
+            <div class="text-[#71717A] text-[10px]">Reclaimable</div>
+            <div class="font-mono font-semibold text-emerald-400">{{ raw.reclaim_fmt }}</div>
+            <div class="font-mono text-[10px] text-[#71717A]">{{ raw.reclaim_files }} rendered/orphan</div>
+          </div>
+          <div class="rounded-lg bg-[#09090B] border border-[#27272A] px-2.5 py-2">
+            <div class="text-[#71717A] text-[10px]">Protected</div>
+            <div class="font-mono font-semibold text-[#E4E4E7]">{{ raw.protected_fmt }}</div>
+            <div class="font-mono text-[10px] text-[#71717A]">{{ raw.protected_files }} active/pending</div>
+          </div>
+        </div>
+      </div>
+
+      <form method="post" action="/api/storage/clean/raw_sources"
+            data-confirm-title="Clean Completed Raw Source Videos"
+            data-confirm="Delete {{ raw.reclaim_files }} completed raw source video(s) and free {{ raw.reclaim_fmt }}? Transcript JSONs, brand logos, and active/unrendered sources are untouched."
+            data-confirm-btn="Free {{ raw.reclaim_fmt }}"
+            data-confirm-tone="warn">
+        <button type="submit"
+                {% if raw.reclaim_files == 0 %}disabled{% endif %}
+                class="cf-btn w-full {{ 'cf-btn-amber-soft' if raw.reclaim_files > 0 else 'cf-btn-secondary opacity-50 cursor-not-allowed' }}">
+          {% if raw.reclaim_files > 0 %}
+            Clean Raw Sources ({{ raw.reclaim_fmt }})
+          {% else %}
+            No Reclaimable Raw Sources
+          {% endif %}
+        </button>
+      </form>
+    </div>
+
+    <!-- 2. Rendered Clips (SQLite Status Breakdown) -->
+    {% set rc = cats.rendered_clips %}
+    {% set bk = rc.buckets %}
+    <div class="rounded-xl border border-[#27272A] bg-[#111113] p-4 flex flex-col justify-between gap-4">
+      <div class="space-y-3">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-[#FAFAFA]">2. Rendered Clips</h2>
+            <p class="text-[11px] text-[#71717A]">Grouped by SQLite workflow status</p>
+          </div>
+          <div class="text-right">
+            <div class="font-mono text-base font-bold text-[#FAFAFA]">{{ rc.total_fmt }}</div>
+            <div class="font-mono text-[10px] text-[#71717A]">{{ rc.total_files }} clip(s)</div>
+          </div>
+        </div>
+        <div class="space-y-1.5 text-[11px] rounded-lg bg-[#09090B] border border-[#27272A] p-2.5">
+          <div class="flex justify-between">
+            <span class="text-[#A1A1AA]">Ready for Review <span class="text-[#52525B]">(protected)</span></span>
+            <span class="font-mono text-[#E4E4E7]">{{ bk.READY_FOR_REVIEW.files }} &bull; {{ bk.READY_FOR_REVIEW.fmt }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-[#A1A1AA]">Saved <span class="text-[#52525B]">(protected)</span></span>
+            <span class="font-mono text-[#E4E4E7]">{{ bk.SAVED.files }} &bull; {{ bk.SAVED.fmt }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-[#A1A1AA]">Approved / Queued <span class="text-[#52525B]">(protected)</span></span>
+            <span class="font-mono text-[#E4E4E7]">{{ bk.APPROVED_QUEUED.files }} &bull; {{ bk.APPROVED_QUEUED.fmt }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-emerald-300/90">Uploaded / Submitted</span>
+            <span class="font-mono text-emerald-300">{{ bk.UPLOADED_SUBMITTED.files }} &bull; {{ bk.UPLOADED_SUBMITTED.fmt }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-rose-300/90">Rejected / Failed</span>
+            <span class="font-mono text-rose-300">{{ bk.REJECTED_FAILED.files }} &bull; {{ bk.REJECTED_FAILED.fmt }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-amber-300/90">Orphaned MP4s</span>
+            <span class="font-mono text-amber-300">{{ bk.ORPHANED.files }} &bull; {{ bk.ORPHANED.fmt }}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2">
+        <form method="post" action="/api/storage/clean/rejected_failed"
+              data-confirm-title="Clean Rejected & Failed Clips"
+              data-confirm="Delete {{ rc.rejected_reclaim_files }} rejected/failed clip file(s) and free {{ rc.rejected_reclaim_fmt }}? SQLite records stay intact."
+              data-confirm-btn="Free {{ rc.rejected_reclaim_fmt }}"
+              data-confirm-tone="danger">
+          <button type="submit"
+                  {% if rc.rejected_reclaim_files == 0 %}disabled{% endif %}
+                  class="cf-btn cf-btn-sm w-full {{ 'cf-btn-danger' if rc.rejected_reclaim_files > 0 else 'cf-btn-secondary opacity-50 cursor-not-allowed' }}">
+            Rejected ({{ rc.rejected_reclaim_fmt }})
+          </button>
+        </form>
+
+        <form method="post" action="/api/storage/clean/uploaded"
+              data-confirm-title="Clean Old Uploaded Clips"
+              data-confirm="Delete {{ rc.uploaded_reclaim_files }} uploaded/submitted clip file(s) older than {{ rc.uploaded_days }} day(s) and free {{ rc.uploaded_reclaim_fmt }}? Upload URLs & SQLite history stay intact."
+              data-confirm-btn="Free {{ rc.uploaded_reclaim_fmt }}"
+              data-confirm-tone="warn">
+          <input type="hidden" name="older_than_days" value="{{ rc.uploaded_days }}" />
+          <button type="submit"
+                  {% if rc.uploaded_reclaim_files == 0 %}disabled{% endif %}
+                  class="cf-btn cf-btn-sm w-full {{ 'cf-btn-amber-soft' if rc.uploaded_reclaim_files > 0 else 'cf-btn-secondary opacity-50 cursor-not-allowed' }}">
+            Uploaded &gt;{{ rc.uploaded_days }}d ({{ rc.uploaded_reclaim_fmt }})
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <!-- 3. Temp / Pre-Burn / Stock B-Roll Cache -->
+    {% set tc = cats.temp_cache %}
+    <div class="rounded-xl border border-[#27272A] bg-[#111113] p-4 flex flex-col justify-between gap-4">
+      <div class="space-y-3">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-[#FAFAFA]">3. Temp, Pre-Burn &amp; B-Roll</h2>
+            <p class="text-[11px] text-[#71717A]">Stale caches, stock B-roll &amp; orphaned MP4s</p>
+          </div>
+          <div class="text-right">
+            <div class="font-mono text-base font-bold text-[#FAFAFA]">{{ tc.total_fmt }}</div>
+            <div class="font-mono text-[10px] text-[#71717A]">{{ tc.total_files }} file(s)</div>
+          </div>
+        </div>
+        <div class="space-y-1.5 text-[11px] rounded-lg bg-[#09090B] border border-[#27272A] p-2.5">
+          <div class="flex justify-between">
+            <span class="text-[#A1A1AA]">Stale Pre-Burn Caches</span>
+            <span class="font-mono text-emerald-300">{{ tc.preburn_reclaim_files }} &bull; {{ tc.preburn_reclaim_fmt }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-[#A1A1AA]">Active Review Pre-Burn <span class="text-[#52525B]">(kept)</span></span>
+            <span class="font-mono text-[#E4E4E7]">{{ tc.protected_files }} &bull; {{ tc.protected_fmt }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-[#A1A1AA]">Stock B-Roll Cache</span>
+            <span class="font-mono text-emerald-300">{{ tc.broll_files }} &bull; {{ tc.broll_fmt }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-[#A1A1AA]">Orphaned MP4s + Temp Parts</span>
+            <span class="font-mono text-amber-300">{{ tc.orphan_files + tc.parts_files }} &bull; {{ tc.orphan_and_parts_fmt }}</span>
+          </div>
+        </div>
+      </div>
+
+      <form method="post" action="/api/storage/clean/temp_orphans"
+            data-confirm-title="Clean Temp, Pre-Burn & Orphaned Files"
+            data-confirm="Delete {{ tc.reclaim_files }} temporary, stale pre-burn, B-roll cache, and orphaned file(s) to free {{ tc.reclaim_fmt }}? Active Review Queue Fast Re-burn caches remain untouched."
+            data-confirm-btn="Free {{ tc.reclaim_fmt }}"
+            data-confirm-tone="warn">
+        <button type="submit"
+                {% if tc.reclaim_files == 0 or not render_idle %}disabled{% endif %}
+                class="cf-btn w-full {{ 'cf-btn-indigo-soft' if (tc.reclaim_files > 0 and render_idle) else 'cf-btn-secondary opacity-50 cursor-not-allowed' }}">
+          {% if not render_idle %}
+            Render Worker Active — Locked
+          {% elif tc.reclaim_files > 0 %}
+            Clean Temp &amp; Orphans ({{ tc.reclaim_fmt }})
+          {% else %}
+            Temp &amp; Cache Clean
+          {% endif %}
+        </button>
+      </form>
+    </div>
+
+    <!-- 4. Playwright Browser Profiles -->
+    {% set bp = cats.browser_profiles %}
+    <div class="rounded-xl border border-[#27272A] bg-[#111113] p-4 flex flex-col justify-between gap-4">
+      <div class="space-y-3">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-[#FAFAFA]">4. Playwright Browser Profiles</h2>
+            <p class="text-[11px] text-[#71717A]">Cookies, logins &amp; extensions NEVER touched</p>
+          </div>
+          <div class="text-right">
+            <div class="font-mono text-base font-bold text-[#FAFAFA]">{{ bp.total_fmt }}</div>
+            <div class="font-mono text-[10px] text-[#71717A]">{{ bp.profiles|length }} profile(s)</div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 text-[11px]">
+          <div class="rounded-lg bg-[#09090B] border border-[#27272A] px-2.5 py-2">
+            <div class="text-[#71717A] text-[10px]">Clearable Cache</div>
+            <div class="font-mono font-semibold text-cyan-300">{{ bp.cache_fmt }}</div>
+            <div class="font-mono text-[10px] text-[#71717A]">Cache / Code / GPU</div>
+          </div>
+          <div class="rounded-lg bg-[#09090B] border border-[#27272A] px-2.5 py-2">
+            <div class="text-[#71717A] text-[10px]">Session &amp; Auth</div>
+            <div class="font-mono font-semibold text-[#E4E4E7]">{{ bp.session_data_fmt }}</div>
+            <div class="font-mono text-[10px] text-[#71717A]">Protected always</div>
+          </div>
+        </div>
+
+        {% if bp.profiles %}
+        <details class="rounded-lg bg-[#09090B] border border-[#27272A] px-2.5 py-1.5 text-[11px]">
+          <summary class="cursor-pointer text-[#A1A1AA] hover:text-[#FAFAFA] select-none font-medium">
+            Inspect {{ bp.profiles|length }} profile(s)
+          </summary>
+          <div class="mt-2 space-y-1 max-h-32 overflow-y-auto pr-1">
+            {% for prof in bp.profiles %}
+            <div class="flex items-center justify-between gap-2 text-[10px]">
+              <span class="truncate text-[#E4E4E7]">
+                {{ prof.label }}
+                {% if prof.in_use %}<span class="text-amber-300 font-mono">(OPEN)</span>{% endif %}
+              </span>
+              <span class="font-mono text-[#A1A1AA] shrink-0">{{ prof.total_fmt }} <span class="text-cyan-400">({{ prof.cache_fmt }} cache)</span></span>
+            </div>
+            {% endfor %}
+          </div>
+        </details>
+        {% endif %}
+      </div>
+
+      <form method="post" action="/api/storage/clean/playwright_cache"
+            data-confirm-title="Clear Chromium Disk Caches"
+            data-confirm="Clear {{ bp.cache_fmt }} ({{ bp.cache_files }} cache files) from Chromium Cache/Code Cache/GPUCache folders? Cookies, Local Storage, Extensions, and YouTube/TikTok/CR login sessions will NOT be touched."
+            data-confirm-btn="Clear {{ bp.cache_fmt }} Cache"
+            data-confirm-tone="warn">
+        <button type="submit"
+                {% if bp.cache_bytes == 0 or not upload_idle %}disabled{% endif %}
+                class="cf-btn w-full {{ 'cf-btn-cyan' if (bp.cache_bytes > 0 and upload_idle) else 'cf-btn-secondary opacity-50 cursor-not-allowed' }}">
+          {% if not upload_idle %}
+            Upload Worker Active — Locked
+          {% elif bp.cache_bytes > 0 %}
+            Clear Browser Caches ({{ bp.cache_fmt }})
+          {% else %}
+            Browser Caches Clean
+          {% endif %}
+        </button>
+      </form>
+    </div>
+
+    <!-- 5. Database, Logs & Transcripts -->
+    {% set dbm = cats.db_logs_transcripts %}
+    <div class="rounded-xl border border-[#27272A] bg-[#111113] p-4 flex flex-col justify-between gap-4">
+      <div class="space-y-3">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-[#FAFAFA]">5. Database, Logs &amp; Transcripts</h2>
+            <p class="text-[11px] text-[#71717A]">Core state, Whisper transcripts &amp; logos</p>
+          </div>
+          <div class="text-right">
+            <div class="font-mono text-base font-bold text-[#FAFAFA]">{{ dbm.total_fmt }}</div>
+            <div class="font-mono text-[10px] text-[#71717A]">{{ dbm.total_files }} file(s)</div>
+          </div>
+        </div>
+        <div class="space-y-1.5 text-[11px] rounded-lg bg-[#09090B] border border-[#27272A] p-2.5">
+          <div class="flex justify-between">
+            <span class="text-[#A1A1AA]">SQLite Database (+WAL)</span>
+            <span class="font-mono text-[#E4E4E7]">{{ dbm.db_fmt }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-[#A1A1AA]">Whisper Transcripts (JSON)</span>
+            <span class="font-mono text-[#E4E4E7]">{{ dbm.transcripts_files }} &bull; {{ dbm.transcripts_fmt }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-[#A1A1AA]">Subtitles (.ass)</span>
+            <span class="font-mono text-[#E4E4E7]">{{ dbm.subtitles_files }} &bull; {{ dbm.subtitles_fmt }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-[#A1A1AA]">Campaign Brand Logos</span>
+            <span class="font-mono text-[#E4E4E7]">{{ dbm.brand_assets_files }} &bull; {{ dbm.brand_assets_fmt }}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="rounded-lg border border-[#27272A] bg-[#09090B] px-3 py-2 text-[11px] text-[#71717A] text-center font-medium">
+        Always Protected &mdash; Essential Project Metadata
+      </div>
+    </div>
+
+    <!-- 6. Hugging Face / Whisper Cache -->
+    {% set hf = cats.hf_whisper_cache %}
+    <div class="rounded-xl border border-[#27272A] bg-[#111113] p-4 flex flex-col justify-between gap-4">
+      <div class="space-y-3">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-semibold text-[#FAFAFA]">6. Whisper / HF Model Cache</h2>
+            <p class="text-[11px] text-[#71717A]">Local AI weights (read-only display)</p>
+          </div>
+          <div class="text-right">
+            <div class="font-mono text-base font-bold text-[#FAFAFA]">{{ hf.total_fmt }}</div>
+            <div class="font-mono text-[10px] text-[#71717A]">{{ hf.total_files }} file(s)</div>
+          </div>
+        </div>
+        <div class="rounded-lg bg-[#09090B] border border-[#27272A] p-2.5 space-y-1">
+          <div class="text-[10px] text-[#71717A] uppercase font-mono">Cache Location</div>
+          <div class="font-mono text-[10px] text-[#A1A1AA] break-all">{{ hf.path }}</div>
+        </div>
+      </div>
+
+      <div class="rounded-lg border border-[#27272A] bg-[#09090B] px-3 py-2 text-[11px] text-[#71717A] text-center font-medium">
+        Read-Only Info &mdash; Kept for Instant Offline Whisper
+      </div>
+    </div>
+  </section>
+
+  <!-- Bottom Grid: Top 15 Largest Files + Auto-Cleanup Rules -->
+  <section class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+    <!-- Top 15 Largest Files Table -->
+    <div class="lg:col-span-8 rounded-xl border border-[#27272A] bg-[#111113] overflow-hidden">
+      <div class="px-4 py-3 border-b border-[#27272A] flex items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-semibold text-[#FAFAFA]">Largest Files in Clip Factory</h2>
+          <p class="text-[11px] text-[#71717A]">Top 15 space consumers across raw downloads, rendered clips &amp; caches</p>
+        </div>
+        <span class="font-mono text-[11px] text-[#71717A]">{{ storage.largest_files|length }} shown</span>
+      </div>
+
+      {% if storage.largest_files %}
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr class="border-b border-[#27272A] bg-[#09090B] text-[10px] font-mono uppercase tracking-wider text-[#71717A]">
+              <th class="py-2.5 px-3">File</th>
+              <th class="py-2.5 px-3">Type / Linked</th>
+              <th class="py-2.5 px-3">Status</th>
+              <th class="py-2.5 px-3 text-right">Size</th>
+              <th class="py-2.5 px-3 text-right">Age</th>
+              <th class="py-2.5 px-3 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[#27272A]/70">
+            {% for f in storage.largest_files %}
+            <tr class="hover:bg-[#18181B]/70 transition-colors">
+              <td class="py-2.5 px-3 max-w-[220px]">
+                <div class="font-medium text-[#FAFAFA] truncate" title="{{ f.rel_path }}">{{ f.name }}</div>
+                <div class="text-[10px] text-[#71717A] truncate">{{ f.category }}</div>
+              </td>
+              <td class="py-2.5 px-3 max-w-[190px]">
+                <span class="inline-block px-1.5 py-0.5 rounded bg-[#18181B] border border-[#27272A] font-mono text-[10px] text-[#A1A1AA]">{{ f.file_type }}</span>
+                <div class="text-[10px] text-[#71717A] truncate mt-0.5" title="{{ f.linked_ref }}">{{ f.linked_ref }}</div>
+              </td>
+              <td class="py-2.5 px-3 whitespace-nowrap">
+                {% if f.protected %}
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#18181B] border border-[#3F3F46] font-mono text-[10px] text-[#D4D4D8]">
+                  {{ f.status_label }}
+                </span>
+                {% else %}
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 font-mono text-[10px] text-emerald-300">
+                  {{ f.status_label }}
+                </span>
+                {% endif %}
+              </td>
+              <td class="py-2.5 px-3 text-right font-mono font-semibold text-[#FAFAFA] whitespace-nowrap">
+                {{ f.size_fmt }}
+              </td>
+              <td class="py-2.5 px-3 text-right font-mono text-[11px] text-[#A1A1AA] whitespace-nowrap">
+                {{ f.age_label }}
+              </td>
+              <td class="py-2.5 px-3 text-right whitespace-nowrap">
+                {% if f.protected %}
+                <span class="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#09090B] border border-[#27272A] text-[10px] text-[#71717A]"
+                      title="{{ f.protect_reason or 'Protected file' }}">
+                  Protected
+                </span>
+                {% else %}
+                <form method="post" action="/api/storage/delete-file" class="inline"
+                      data-confirm-title="Delete File"
+                      data-confirm="Permanently delete {{ f.name }} ({{ f.size_fmt }})? SQLite records and transcripts will remain intact."
+                      data-confirm-btn="Delete ({{ f.size_fmt }})"
+                      data-confirm-tone="danger">
+                  <input type="hidden" name="rel_path" value="{{ f.rel_path }}" />
+                  <button type="submit" class="cf-btn cf-btn-danger cf-btn-xs">Delete</button>
+                </form>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="p-8 text-center text-xs text-[#71717A]">
+        No media files found in storage yet.
+      </div>
+      {% endif %}
+    </div>
+
+    <!-- Auto-Cleanup Rules & Low-Disk Guard Card -->
+    <div class="lg:col-span-4 rounded-xl border border-[#27272A] bg-[#111113] p-5 space-y-4">
+      <div>
+        <h2 class="text-sm font-semibold text-[#FAFAFA]">Auto-Cleanup &amp; Low-Disk Guard</h2>
+        <p class="text-[11px] text-[#71717A] mt-0.5">
+          Runs automatically only when workers are idle. Never touches active, pending, or saved jobs.
+        </p>
+      </div>
+
+      <form method="post" action="/api/storage/settings" class="space-y-4">
+        <!-- Low-Disk Guard -->
+        <div class="rounded-lg border border-[#27272A] bg-[#09090B] p-3.5 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <label for="min_free_disk_gb" class="text-xs font-semibold text-[#FAFAFA]">Min Free Disk Guard (GB)</label>
+            <span class="font-mono text-[10px] text-[#818CF8]">SAFETY LOCK</span>
+          </div>
+          <p class="text-[11px] text-[#71717A] leading-relaxed">
+            Auto-pause Render Worker before downloads or FFmpeg renders if free space drops below this limit.
+          </p>
+          <input id="min_free_disk_gb" name="min_free_disk_gb" type="number" step="0.5" min="1" max="500"
+                 value="{{ cfg.min_free_disk_gb }}"
+                 class="w-full rounded-lg border border-[#27272A] bg-[#111113] px-3 py-2 font-mono text-xs text-[#FAFAFA] focus:border-[#6366F1] focus:outline-none" />
+        </div>
+
+        <!-- Auto-clean Raw Sources -->
+        <label class="flex items-start justify-between gap-3 rounded-lg border border-[#27272A] bg-[#09090B] p-3.5 cursor-pointer hover:border-[#3F3F46] transition">
+          <div class="space-y-0.5">
+            <div class="text-xs font-semibold text-[#FAFAFA]">Auto-clean raw sources after render</div>
+            <div class="text-[11px] text-[#71717A]">
+              Deletes raw downloaded MP4 once all planned clips finish rendering (keeps transcript JSON).
+            </div>
+          </div>
+          <input type="checkbox" name="auto_clean_raw_sources" value="1"
+                 {% if cfg.auto_clean_raw_sources %}checked{% endif %}
+                 class="mt-0.5 h-4 w-4 rounded border-[#3F3F46] bg-[#18181B] text-[#6366F1] focus:ring-[#6366F1]" />
+        </label>
+
+        <!-- Auto-clean Rejected / Failed Clips -->
+        <div class="rounded-lg border border-[#27272A] bg-[#09090B] p-3.5 space-y-2.5">
+          <label class="flex items-center justify-between gap-3 cursor-pointer">
+            <div>
+              <div class="text-xs font-semibold text-[#FAFAFA]">Auto-clean Rejected &amp; Failed clips</div>
+              <div class="text-[11px] text-[#71717A]">Removes rendered files after retention window</div>
+            </div>
+            <input type="checkbox" name="auto_clean_rejected_enabled" value="1"
+                   {% if cfg.auto_clean_rejected_enabled %}checked{% endif %}
+                   class="h-4 w-4 rounded border-[#3F3F46] bg-[#18181B] text-[#6366F1] focus:ring-[#6366F1]" />
+          </label>
+          <div class="flex items-center justify-between gap-2 pt-1 border-t border-[#27272A]/70">
+            <label for="auto_clean_rejected_days" class="text-[11px] text-[#A1A1AA]">Retention (days)</label>
+            <input id="auto_clean_rejected_days" name="auto_clean_rejected_days" type="number" min="0" max="365"
+                   value="{{ cfg.auto_clean_rejected_days }}"
+                   class="w-20 rounded-md border border-[#27272A] bg-[#111113] px-2.5 py-1 text-right font-mono text-xs text-[#FAFAFA] focus:border-[#6366F1] focus:outline-none" />
+          </div>
+        </div>
+
+        <!-- Auto-clean Uploaded / Submitted Clips -->
+        <div class="rounded-lg border border-[#27272A] bg-[#09090B] p-3.5 space-y-2.5">
+          <label class="flex items-center justify-between gap-3 cursor-pointer">
+            <div>
+              <div class="text-xs font-semibold text-[#FAFAFA]">Auto-clean Uploaded / Submitted clips</div>
+              <div class="text-[11px] text-[#71717A]">Keeps YouTube/TikTok URLs &amp; SQLite history</div>
+            </div>
+            <input type="checkbox" name="auto_clean_uploaded_enabled" value="1"
+                   {% if cfg.auto_clean_uploaded_enabled %}checked{% endif %}
+                   class="h-4 w-4 rounded border-[#3F3F46] bg-[#18181B] text-[#6366F1] focus:ring-[#6366F1]" />
+          </label>
+          <div class="flex items-center justify-between gap-2 pt-1 border-t border-[#27272A]/70">
+            <label for="auto_clean_uploaded_days" class="text-[11px] text-[#A1A1AA]">Retention (days)</label>
+            <input id="auto_clean_uploaded_days" name="auto_clean_uploaded_days" type="number" min="0" max="365"
+                   value="{{ cfg.auto_clean_uploaded_days }}"
+                   class="w-20 rounded-md border border-[#27272A] bg-[#111113] px-2.5 py-1 text-right font-mono text-xs text-[#FAFAFA] focus:border-[#6366F1] focus:outline-none" />
+          </div>
+        </div>
+
+        <button type="submit" class="cf-btn cf-btn-primary w-full">
+          Save Auto-Cleanup Rules
+        </button>
+      </form>
+    </div>
+  </section>
+</div>
+{% endblock %}

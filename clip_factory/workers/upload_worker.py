@@ -41,6 +41,10 @@ class UploadWorker:
             self._skip_cooldown = True
         self._wake_event.set()
 
+    def is_idle(self) -> bool:
+        t = str(self.current_task or "Idle").lower()
+        return not ("uploading" in t or "submitting" in t)
+
     def status_dict(self) -> dict[str, Any]:
         return {
             "name": "upload_worker",

@@ -67,6 +67,21 @@ async def init_db() -> None:
         ):
             if col_name not in sv_cols:
                 await db.execute(f"ALTER TABLE source_videos ADD COLUMN {col_name} TEXT NOT NULL DEFAULT '{default_val}'")
+        if "file_cleaned" not in sv_cols:
+            await db.execute("ALTER TABLE source_videos ADD COLUMN file_cleaned INTEGER NOT NULL DEFAULT 0")
+            await db.execute(
+                "UPDATE source_videos SET file_cleaned = 1 WHERE status = 'cleaned' AND (local_path = '' OR local_path IS NULL)"
+            )
+        # Persistent key-value settings table for UI-configurable rules (Storage Manager, etc.)
+        await db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """
+        )
         # Backfill canonical media_id (e.g. yt_<video_id>) on existing source_videos for cross-source duplicate guard
         try:
             from modules.downloader import extract_media_id
