@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/dmcpofficial/clip-factory/actions/workflows/ci.yml/badge.svg)](https://github.com/dmcpofficial/clip-factory/actions/workflows/ci.yml)
 ![Release](https://img.shields.io/badge/Release-v2.0.0_Studio-6366F1?style=flat-square)
-[![Author](https://img.shields.io/badge/Created_by-Chamod_Pasindu_(@dmcpofficial)-18181B?style=flat-square&logo=github&logoColor=white)](https://github.com/dmcpofficial)
+[![Author](https://img.shields.io/badge/Created_by-Pasindu_Dissanayaka_(@dmcpofficial)-18181B?style=flat-square&logo=github&logoColor=white)](https://github.com/dmcpofficial)
 ![License](https://img.shields.io/badge/License-MIT-10B981?style=flat-square)
 ![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Studio_UI-009688?style=flat-square&logo=fastapi&logoColor=white)
@@ -388,13 +388,13 @@ clip-factory/
 
 ## About Me & Credits
 
-> **Chamod Pasindu** ([`@dmcpofficial`](https://github.com/dmcpofficial)) — Creator & Lead Developer of **Clip Factory Studio**.
+> **Pasindu Dissanayaka** ([`@dmcpofficial`](https://github.com/dmcpofficial)) — Creator & Lead Developer of **Clip Factory Studio**.
 >
 > I build fast, local-first AI media pipelines, GPU-accelerated short-form video tools, and practical multi-channel creator automation systems designed to eliminate repetitive manual editing while keeping full control on your own hardware.
 
 | Role | Creator | Profile |
 |---|---|---|
-| **Creator & Lead Developer** | **Chamod Pasindu** | [![GitHub](https://img.shields.io/badge/GitHub-@dmcpofficial-18181B?style=flat-square&logo=github&logoColor=white)](https://github.com/dmcpofficial) |
+| **Creator & Lead Developer** | **Pasindu Dissanayaka** | [![GitHub](https://img.shields.io/badge/GitHub-@dmcpofficial-18181B?style=flat-square&logo=github&logoColor=white)](https://github.com/dmcpofficial) |
 
 ### Powered By Open-Source & AI Technologies
 - **Transcription:** [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (CUDA)
@@ -407,8 +407,8 @@ clip-factory/
 
 ## License
 
-Released under the [MIT License](LICENSE) &copy; 2026 **Chamod Pasindu (`@dmcpofficial`)**. See [SECURITY.md](SECURITY.md) for local-first privacy details and [CONTRIBUTING.md](CONTRIBUTING.md) to contribute.
+Released under the [MIT License](LICENSE) &copy; 2026 **Pasindu Dissanayaka (`@dmcpofficial`)**. See [SECURITY.md](SECURITY.md) for local-first privacy details and [CONTRIBUTING.md](CONTRIBUTING.md) to contribute.
 
 <div align="center">
-Designed &amp; built with care by <a href="https://github.com/dmcpofficial"><strong>Chamod Pasindu (@dmcpofficial)</strong></a> &bull; Local-first short-form content automation.
+Designed &amp; built with care by <a href="https://github.com/dmcpofficial"><strong>Pasindu Dissanayaka (@dmcpofficial)</strong></a> &bull; Local-first short-form content automation.
 </div>

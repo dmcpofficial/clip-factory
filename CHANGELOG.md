@@ -19,7 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   - Zero-dependency background daemon sampler displaying live **CPU %**, **GPU % + VRAM + °C temp**, and **RAM % (used/total GB)** in the Studio sidebar.
 - **Global Lock / Slide Peak Upload Clock & Brand Polish:**
   - Moved the Peak Upload Clock into a global right-hand panel across all pages with persistent **Locked ↔ Slide** toggle, right-edge slide handle, and live top-bar countdown pill.
-  - Designed custom **Clip Factory Studio** logo in Canva, generated multi-size `.ico`/`.png` favicons & Desktop shortcut icon, updated GitHub SVG banner, and added an **About & Docs** modal + creator credits for **Chamod Pasindu (`@dmcpofficial`)**.
+  - Designed custom **Clip Factory Studio** logo in Canva, generated multi-size `.ico`/`.png` favicons & Desktop shortcut icon, updated GitHub SVG banner, and added an **About & Docs** modal + creator credits for **Pasindu Dissanayaka (`@dmcpofficial`)**.
 
 ### Performance
 - Cached FFmpeg NVENC probe (`@lru_cache`), moved CPU/GPU/RAM sampling off the HTTP event loop, added 15s TTL caching on `/storage` scans, and added sidebar hover prefetching + tactile button feedback (`/api/health`: `384 ms → 3.7 ms`, `/storage`: `541 ms → 4.6 ms`, `/queue`: `333 ms → 34.7 ms`).
