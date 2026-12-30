@@ -58,6 +58,7 @@ from modules.storage_manager import (
     scan_storage,
 )
 from modules.subtitle_builder import format_words_for_editor, parse_edited_subtitle_lines
+from modules.system_monitor import get_system_metrics
 from modules.tiktok_uploader import _find_urban_vpn_popup_url, check_channel_ip_location, open_tiktok_login_browser
 from modules.video_renderer import fast_reburn_clip
 from modules.yt_uploader import open_channel_login_browser
@@ -104,6 +105,7 @@ def _base_context(request: Request, active_tab: str) -> dict[str, Any]:
         "gemini_configured": bool(settings.gemini_api_key),
         "review_pending_count": _get_review_pending_count(),
         "disk_summary": get_quick_disk_summary(),
+        "sys_metrics": get_system_metrics(),
     }
 
 
@@ -1882,12 +1884,14 @@ async def api_storage_save_settings(
 
 @router.get("/api/health")
 async def health_check():
+    sys_metrics = await asyncio.to_thread(get_system_metrics)
     return JSONResponse(
         {
             "status": "ok",
             "encoder": detect_video_encoder(),
             "review_pending_count": _get_review_pending_count(),
             "disk": get_quick_disk_summary(),
+            "system": sys_metrics,
             "render_worker": render_worker.status_dict(),
             "upload_worker": upload_worker.status_dict(),
         }
