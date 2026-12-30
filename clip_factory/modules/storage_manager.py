@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import shutil
 import sqlite3
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,6 +12,21 @@ from typing import Any, Iterator
 from config import BASE_DIR, settings
 from db.database import get_sync_db
 from modules.downloader import VIDEO_EXTENSIONS
+
+_SCAN_CACHE_LOCK = threading.Lock()
+_SCAN_CACHE_TS: float = 0.0
+_SCAN_CACHE_VAL: dict[str, Any] | None = None
+_QUICK_DISK_TS: float = 0.0
+_QUICK_DISK_VAL: dict[str, Any] | None = None
+
+
+def invalidate_storage_cache() -> None:
+    global _SCAN_CACHE_TS, _SCAN_CACHE_VAL, _QUICK_DISK_TS, _QUICK_DISK_VAL
+    with _SCAN_CACHE_LOCK:
+        _SCAN_CACHE_TS = 0.0
+        _SCAN_CACHE_VAL = None
+        _QUICK_DISK_TS = 0.0
+        _QUICK_DISK_VAL = None
 
 
 # Exact Chromium cache folder paths relative to a Playwright profile root that are safe to clear
@@ -317,11 +333,18 @@ def get_drive_usage(target_path: Path | None = None, *, min_free_gb: float | Non
     }
 
 
-def get_quick_disk_summary() -> dict[str, Any]:
-    """Ultra-fast (<1ms) disk check for the Top Bar pill & /api/health polling."""
+def get_quick_disk_summary(*, force: bool = False) -> dict[str, Any]:
+    """Ultra-fast (<0.1ms cached, 4s TTL) disk check for the Top Bar pill & /api/health polling."""
+    global _QUICK_DISK_TS, _QUICK_DISK_VAL
+    now = time.monotonic()
+    if not force and _QUICK_DISK_VAL is not None and (now - _QUICK_DISK_TS) < 4.0:
+        return _QUICK_DISK_VAL
     try:
         cfg = get_storage_settings()
-        return get_drive_usage(settings.storage_dir, min_free_gb=cfg["min_free_disk_gb"])
+        val = get_drive_usage(settings.storage_dir, min_free_gb=cfg["min_free_disk_gb"])
+        _QUICK_DISK_TS = now
+        _QUICK_DISK_VAL = val
+        return val
     except Exception:
         return {
             "drive": "",
@@ -427,11 +450,18 @@ def _load_db_maps(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
-def scan_storage() -> dict[str, Any]:
+def scan_storage(*, force: bool = False) -> dict[str, Any]:
     """
     Perform a fast, symlink-safe scan of all Clip Factory directories, SQLite status buckets,
     Playwright browser caches, Hugging Face/Whisper cache, and Top 15 largest files.
+    Uses a 15s TTL cache so sidebar tab switching is instant; pass `force=True` on Refresh Scan.
     """
+    global _SCAN_CACHE_TS, _SCAN_CACHE_VAL
+    mono_now = time.monotonic()
+    if not force:
+        with _SCAN_CACHE_LOCK:
+            if _SCAN_CACHE_VAL is not None and (mono_now - _SCAN_CACHE_TS) < 15.0:
+                return _SCAN_CACHE_VAL
     now = time.time()
     cfg = get_storage_settings()
     uploaded_days = int(cfg["auto_clean_uploaded_days"])
@@ -870,7 +900,7 @@ def scan_storage() -> dict[str, Any]:
     largest_candidates.sort(key=lambda x: x["size_bytes"], reverse=True)
     largest_files = largest_candidates[:15]
 
-    return {
+    result = {
         "scanned_at": datetime.now().strftime("%H:%M:%S"),
         "drive": drive,
         "extra_drives": extra_drives,
@@ -981,6 +1011,10 @@ def scan_storage() -> dict[str, Any]:
         },
         "largest_files": largest_files,
     }
+    with _SCAN_CACHE_LOCK:
+        _SCAN_CACHE_TS = time.monotonic()
+        _SCAN_CACHE_VAL = result
+    return result
 
 
 # ---------------------------------------------------------------------------

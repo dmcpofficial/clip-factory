@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from functools import lru_cache
 from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -144,21 +145,27 @@ settings = Settings()
 settings.ensure_directories()
 
 
+@lru_cache(maxsize=1)
 def detect_video_encoder() -> str:
-    """Return 'h264_nvenc' if available and requested, else 'libx264'."""
+    """Return 'h264_nvenc' if available and requested, else 'libx264' (cached for instant API responses)."""
     pref = settings.video_encoder.strip().lower()
     if pref in ("h264_nvenc", "libx264"):
         return pref
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         return "libx264"
+    sub_kwargs: dict = {
+        "capture_output": True,
+        "text": True,
+        "check": False,
+    }
+    if os.name == "nt":
+        sub_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
     try:
         out = subprocess.run(
             [ffmpeg, "-hide_banner", "-encoders"],
-            capture_output=True,
-            text=True,
             timeout=5,
-            check=False,
+            **sub_kwargs,
         )
         if "h264_nvenc" in out.stdout:
             # Verify NVENC actually initializes on this GPU
@@ -178,10 +185,8 @@ def detect_video_encoder() -> str:
                     "null",
                     "-",
                 ],
-                capture_output=True,
-                text=True,
                 timeout=8,
-                check=False,
+                **sub_kwargs,
             )
             if probe.returncode == 0:
                 return "h264_nvenc"

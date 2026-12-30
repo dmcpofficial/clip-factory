@@ -54,6 +54,7 @@ from modules.storage_manager import (
     delete_single_file,
     get_quick_disk_summary,
     get_storage_settings,
+    invalidate_storage_cache,
     save_storage_settings,
     scan_storage,
 )
@@ -1786,8 +1787,9 @@ async def storage_page(
     request: Request,
     msg: str | None = None,
     err: str | None = None,
+    refresh: int = 0,
 ):
-    snapshot = await asyncio.to_thread(scan_storage)
+    snapshot = await asyncio.to_thread(scan_storage, force=bool(refresh))
     ctx = _base_context(request, "storage")
     ctx["storage"] = snapshot
     ctx["render_idle"] = render_worker.is_idle()
@@ -1798,8 +1800,8 @@ async def storage_page(
 
 
 @router.get("/api/storage/scan")
-async def api_storage_scan():
-    snapshot = await asyncio.to_thread(scan_storage)
+async def api_storage_scan(refresh: int = 1):
+    snapshot = await asyncio.to_thread(scan_storage, force=bool(refresh))
     snapshot["render_idle"] = render_worker.is_idle()
     snapshot["upload_idle"] = upload_worker.is_idle()
     return JSONResponse(snapshot)
@@ -1842,6 +1844,7 @@ async def api_storage_clean_action(
 
     files_del = int(res.get("files_deleted", 0))
     mb_freed = float(res.get("mb_freed", 0.0))
+    invalidate_storage_cache()
     freed_fmt = str(res.get("freed_fmt") or f"{mb_freed:.1f} MB")
     extra_note = f" ({res['skipped_reason']})" if res.get("skipped_reason") else ""
     summary = f"Cleaned {label}: deleted {files_del} file(s), freed {freed_fmt} ({mb_freed:.1f} MB).{extra_note}"
@@ -1870,6 +1873,7 @@ async def api_storage_delete_file(
             return JSONResponse(res, status_code=400)
         return RedirectResponse(url=f"/storage?err={quote_plus(err_msg)}", status_code=303)
 
+    invalidate_storage_cache()
     summary = f"Deleted {res['name']} — freed {res['freed_fmt']} ({res['mb_freed']:.1f} MB)."
     await log_job("storage_manager", "delete_file", summary)
     if wants_json:
@@ -1895,6 +1899,7 @@ async def api_storage_save_settings(
         auto_clean_rejected_enabled=bool(auto_clean_rejected_enabled),
         auto_clean_uploaded_enabled=bool(auto_clean_uploaded_enabled),
     )
+    invalidate_storage_cache()
     msg = (
         f"Saved Auto-Cleanup Rules: Min Free Guard {saved['min_free_disk_gb']} GB | "
         f"Auto-clean raw sources: {'ON' if saved['auto_clean_raw_sources'] else 'OFF'} | "
@@ -1907,14 +1912,13 @@ async def api_storage_save_settings(
 
 @router.get("/api/health")
 async def health_check():
-    sys_metrics = await asyncio.to_thread(get_system_metrics)
     return JSONResponse(
         {
             "status": "ok",
             "encoder": detect_video_encoder(),
             "review_pending_count": _get_review_pending_count(),
             "disk": get_quick_disk_summary(),
-            "system": sys_metrics,
+            "system": get_system_metrics(),
             "render_worker": render_worker.status_dict(),
             "upload_worker": upload_worker.status_dict(),
         }

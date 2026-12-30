@@ -30,8 +30,13 @@ class _MEMORYSTATUSEX(ctypes.Structure):
 _LOCK = threading.Lock()
 _PREV_CPU_TIMES: tuple[int, int, int] | None = None
 _CACHE_TS: float = 0.0
-_CACHE_DATA: dict[str, Any] | None = None
-_CACHE_TTL_SEC = 2.0
+_CACHE_DATA: dict[str, Any] = {
+    "cpu_pct": 0.0,
+    "ram": {"pct": 0.0, "used_gb": 0.0, "total_gb": 0.0},
+    "gpu": {"available": False, "name": "", "pct": 0.0, "vram_used_gb": 0.0, "vram_total_gb": 0.0, "vram_pct": 0.0, "temp_c": None},
+}
+_SAMPLER_STARTED = False
+_CACHE_TTL_SEC = 2.5
 
 
 def _ft_to_int(ft: _FILETIME) -> int:
@@ -164,24 +169,46 @@ def _read_gpu_stats() -> dict[str, Any]:
     return {"available": False, "name": "", "pct": 0.0, "vram_used_gb": 0.0, "vram_total_gb": 0.0, "vram_pct": 0.0, "temp_c": None}
 
 
-def get_system_metrics(*, force: bool = False) -> dict[str, Any]:
-    """Return cached (2s TTL) CPU, GPU, and RAM usage stats for the Studio sidebar monitor."""
+def _sample_once() -> dict[str, Any]:
     global _CACHE_TS, _CACHE_DATA
-    now = time.monotonic()
-    with _LOCK:
-        if not force and _CACHE_DATA is not None and (now - _CACHE_TS) < _CACHE_TTL_SEC:
-            return _CACHE_DATA
-
     cpu_pct = _read_cpu_percent()
     ram = _read_ram_stats()
     gpu = _read_gpu_stats()
-
-    data = {
-        "cpu_pct": cpu_pct,
-        "ram": ram,
-        "gpu": gpu,
-    }
+    data = {"cpu_pct": cpu_pct, "ram": ram, "gpu": gpu}
     with _LOCK:
         _CACHE_TS = time.monotonic()
         _CACHE_DATA = data
     return data
+
+
+def _bg_sampler_loop() -> None:
+    while True:
+        try:
+            _sample_once()
+        except Exception:
+            pass
+        time.sleep(_CACHE_TTL_SEC)
+
+
+def _ensure_sampler_started() -> None:
+    global _SAMPLER_STARTED
+    if _SAMPLER_STARTED:
+        return
+    with _LOCK:
+        if _SAMPLER_STARTED:
+            return
+        _SAMPLER_STARTED = True
+        # Prime fast stdlib CPU+RAM immediately (0.1ms) without waiting on nvidia-smi
+        _CACHE_DATA["cpu_pct"] = _read_cpu_percent()
+        _CACHE_DATA["ram"] = _read_ram_stats()
+        t = threading.Thread(target=_bg_sampler_loop, name="sys_telemetry", daemon=True)
+        t.start()
+
+
+def get_system_metrics(*, force: bool = False) -> dict[str, Any]:
+    """Non-blocking O(1) read of cached CPU, GPU, and RAM stats refreshed by a background daemon thread."""
+    if force:
+        return _sample_once()
+    _ensure_sampler_started()
+    with _LOCK:
+        return dict(_CACHE_DATA)
